@@ -71,6 +71,7 @@ import com.bytechef.platform.workflow.test.dto.WorkflowTestExecutionDTO;
 import com.bytechef.platform.workflow.test.dto.WorkflowTestRunDTO;
 import com.bytechef.platform.workflow.test.facade.PausedTestRuns.PausedTestRun;
 import com.bytechef.platform.workflow.test.registry.TransientTestWorkflows;
+import com.bytechef.platform.workflow.test.service.TestJobRegistry;
 import com.bytechef.tenant.TenantContext;
 import com.bytechef.test.extension.ObjectMapperSetupExtension;
 import java.time.Duration;
@@ -146,6 +147,9 @@ class TestWorkflowExecutorTest {
     private TaskFileStorage taskFileStorage;
 
     @Mock
+    private TestJobRegistry testJobRegistry;
+
+    @Mock
     private WorkflowNodeOutputFacade workflowNodeOutputFacade;
 
     @Mock
@@ -163,7 +167,7 @@ class TestWorkflowExecutorTest {
     void beforeEach() {
         testWorkflowExecutor = new TestWorkflowExecutorImpl(
             componentDefinitionService, contextService, evaluator, jobService, jobSyncExecutor,
-            taskDispatcherDefinitionService, taskExecutionService, taskFileStorage, workflowService,
+            taskDispatcherDefinitionService, taskExecutionService, taskFileStorage, testJobRegistry, workflowService,
             workflowNodeOutputFacade, workflowTestConfigurationService, taskStateFacade,
             transientTestWorkflows);
     }
@@ -524,6 +528,19 @@ class TestWorkflowExecutorTest {
         assertRunIsCleanedUp(transientWorkflowId);
 
         assertThat(getEventNames(payloads)).containsExactly("start", "error");
+    }
+
+    @Test
+    void testTransientRunIsRegisteredUnderItsSavedWorkflow() {
+        String transientWorkflowId = mockStartedTransientRun();
+
+        testWorkflowExecutor.executeTransientAsync(
+            transientWorkflowId, Map.of(), WORKFLOW_ID, ENVIRONMENT_ID, key -> {}, key -> payload -> {},
+            (key, future) -> {}, key -> {});
+
+        verify(testJobRegistry).register(JOB_ID, WORKFLOW_ID, ENVIRONMENT_ID);
+
+        assertRunIsCleanedUp(transientWorkflowId);
     }
 
     @Test
