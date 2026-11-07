@@ -45,6 +45,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -807,6 +808,30 @@ class WebhookDeliveryServiceIntTest {
             .doesNotContain(Thread.currentThread());
         assertThat(receivedBodies.get("/rebinding")).hasSize(1);
         assertThat(unsentCount("dropped")).isEqualTo(1.0);
+    }
+
+    @Test
+    void testRetriesWhenTheHostCannotBeResolved() throws Exception {
+        AtomicInteger validationCount = new AtomicInteger();
+
+        webhookDeliveryService.setUrlValidator(url -> {
+            if (validationCount.incrementAndGet() == 1) {
+                throw new UrlValidationException("Cannot resolve URL host: " + url, new UnknownHostException(url));
+            }
+        });
+
+        WebhookDelivery validatedWebhookDelivery = WebhookDelivery.builder(SOURCE, url("/unresolved"))
+            .description("test delivery")
+            .tenantId(TENANT_ID)
+            .retry(new WebhookRetry(3, Duration.ofMillis(1), 1.0))
+            .payload("payload-0", "{\"index\":0}")
+            .build();
+
+        WebhookDeliveryOutcome outcome = await(webhookDeliveryService.submit(validatedWebhookDelivery));
+
+        assertThat(statuses(outcome)).containsExactly(Status.SENT);
+        assertThat(validationCount).hasValue(2);
+        assertThat(receivedBodies.get("/unresolved")).hasSize(1);
     }
 
     @Test
