@@ -48,6 +48,7 @@ import com.bytechef.platform.user.web.rest.vm.KeyAndPasswordVM;
 import com.bytechef.platform.user.web.rest.vm.ManagedUserVM;
 import com.bytechef.platform.user.web.rest.webhook.SignUpWebhook;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collections;
@@ -64,6 +65,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -78,7 +80,12 @@ import tools.jackson.databind.ObjectMapper;
  * @author Ivica Cardic
  */
 @AutoConfigureMockMvc
-@SpringBootTest(classes = UserIntTestConfiguration.class, properties = "bytechef.tenant.mode=single")
+@SpringBootTest(
+    classes = UserIntTestConfiguration.class,
+    properties = {
+        "bytechef.security.two-factor-authentication.lockout-duration=15m",
+        "bytechef.security.two-factor-authentication.max-failed-attempts=3", "bytechef.tenant.mode=single"
+    })
 @UserIntTestConfigurationSharedMocks
 @SuppressFBWarnings("HARD_CODE_PASSWORD")
 class AccountControllerIntTest {
@@ -87,6 +94,9 @@ class AccountControllerIntTest {
 
     @Autowired
     private AuthorityRepository authorityRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private MailService mailService;
@@ -1081,6 +1091,37 @@ class AccountControllerIntTest {
             .andExpect(status().isOk());
 
         assertThat(persistentTokenRepository.findAllByUserId(user.getId())).isEmpty();
+    }
+
+    @Test
+    @Transactional
+    @WithMockUser("mfa-locked-user")
+    void testEnableMfaWhileTotpIsLockedIsTooManyRequests() throws Exception {
+        User user = new User();
+
+        user.setPassword(RandomStringUtils.randomAlphanumeric(60));
+        user.setActivated(true);
+        user.setLogin("mfa-locked-user");
+        user.setEmail("mfa-locked-user@example.com");
+        user.setLangKey("en");
+        user.setTotpSecret("ABCDEFGHIJKLMNOP");
+
+        User savedUser = userRepository.save(user);
+
+        Instant totpLockoutUntil = Instant.now()
+            .plusSeconds(600);
+
+        jdbcTemplate.update(
+            "UPDATE \"user\" SET totp_lockout_until = ? WHERE id = ?", Timestamp.from(totpLockoutUntil),
+            savedUser.getId());
+
+        restAccountMockMvc
+            .perform(
+                post("/api/account/mfa/enable")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"code\":\"123456\"}")
+                    .with(csrf()))
+            .andExpect(status().isTooManyRequests());
     }
 
     @Test

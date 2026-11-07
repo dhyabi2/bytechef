@@ -18,6 +18,7 @@ package com.bytechef.automation.configuration.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.bytechef.config.ApplicationProperties;
 import com.bytechef.liquibase.config.LiquibaseConfiguration;
 import com.bytechef.platform.user.callback.UserCallback;
 import com.bytechef.platform.user.repository.AuthorityRepository;
@@ -135,7 +136,9 @@ class CurrentUserResolverIntTest {
             PersistentTokenRepository persistentTokenRepository, UserRepository userRepository) {
 
             return new UserServiceImpl(
-                authorityRepository, cacheManager, passwordEncoder, persistentTokenRepository, userRepository);
+                new ApplicationProperties(), authorityRepository, cacheManager, passwordEncoder,
+                persistentTokenRepository,
+                userRepository);
         }
 
         @EnableJdbcAuditing(auditorAwareRef = "auditorProvider", dateTimeProviderRef = "auditingDateTimeProvider")

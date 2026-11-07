@@ -16,6 +16,7 @@
 
 package com.bytechef.security.web.filter;
 
+import com.bytechef.platform.user.exception.TotpLockedException;
 import com.bytechef.platform.user.service.UserService;
 import com.bytechef.security.web.authentication.TwoFactorAuthentication;
 import jakarta.servlet.FilterChain;
@@ -23,8 +24,10 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -91,7 +94,22 @@ public class TwoFactorVerificationFilter extends OncePerRequestFilter {
             return;
         }
 
-        boolean valid = userService.verifyTotpCode(userDetails.getUsername(), code);
+        boolean valid;
+
+        try {
+            valid = userService.verifyTotpCode(userDetails.getUsername(), code);
+        } catch (TotpLockedException totpLockedException) {
+            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+
+            objectMapper.writeValue(
+                response.getOutputStream(),
+                Map.of(
+                    "title", "Verification locked", "detail", totpLockedException.getMessage(), "status",
+                    HttpStatus.TOO_MANY_REQUESTS.value()));
+
+            return;
+        }
 
         if (valid) {
             securityContext.setAuthentication(twoFactorAuthentication.getPrimary());
