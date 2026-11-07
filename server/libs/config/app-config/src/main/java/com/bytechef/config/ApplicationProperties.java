@@ -6988,6 +6988,11 @@ public class ApplicationProperties {
         private CodeWorkflow codeWorkflow = new CodeWorkflow();
 
         /**
+         * Configuration of the config() expression function
+         */
+        private Config config = new Config();
+
+        /**
          * Workflow execution configuration
          */
         private Execution execution = new Execution();
@@ -7011,6 +7016,10 @@ public class ApplicationProperties {
             return codeWorkflow;
         }
 
+        public Config getConfig() {
+            return config;
+        }
+
         public Execution getExecution() {
             return execution;
         }
@@ -7031,6 +7040,10 @@ public class ApplicationProperties {
             this.codeWorkflow = codeWorkflow;
         }
 
+        public void setConfig(Config config) {
+            this.config = config;
+        }
+
         public void setExecution(Execution execution) {
             this.execution = execution;
         }
@@ -7045,6 +7058,19 @@ public class ApplicationProperties {
 
         public void setTestOutput(TestOutput testOutput) {
             this.testOutput = testOutput;
+        }
+
+        public static class Config {
+
+            private List<String> allowedPrefixes;
+
+            public List<String> getAllowedPrefixes() {
+                return allowedPrefixes;
+            }
+
+            public void setAllowedPrefixes(List<String> allowedPrefixes) {
+                this.allowedPrefixes = allowedPrefixes;
+            }
         }
 
         /**
