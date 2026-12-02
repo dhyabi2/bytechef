@@ -74,6 +74,7 @@ import com.bytechef.platform.workflow.test.dto.WorkflowTestExecutionDTO;
 import com.bytechef.platform.workflow.test.dto.WorkflowTestRunDTO;
 import com.bytechef.platform.workflow.test.facade.PausedTestRuns.PausedTestRun;
 import com.bytechef.platform.workflow.test.registry.TransientTestWorkflows;
+import com.bytechef.platform.workflow.test.service.TestJobRegistry;
 import com.bytechef.tenant.TenantContext;
 import com.bytechef.test.extension.ObjectMapperSetupExtension;
 import java.time.Duration;
@@ -154,6 +155,9 @@ class TestWorkflowExecutorTest {
 
     @Mock
     private TaskFileStorage taskFileStorage;
+
+    @Mock
+    private TestJobRegistry testJobRegistry;
 
     @Mock
     private WorkflowNodeOutputFacade workflowNodeOutputFacade;
@@ -899,6 +903,7 @@ class TestWorkflowExecutorTest {
 
         future.cancel(true);
 
+        verify(testJobRegistry).register(JOB_ID, WORKFLOW_ID, ENVIRONMENT_ID);
         verify(jobSyncExecutor).stopJob(JOB_ID);
 
         assertThat(queuedRuns).hasSize(1);
@@ -1384,7 +1389,7 @@ class TestWorkflowExecutorTest {
     private TestWorkflowExecutor createTestWorkflowExecutor(Executor testRunExecutor) {
         return new TestWorkflowExecutorImpl(
             componentDefinitionService, contextService, evaluator, jobService, jobSyncExecutor,
-            taskDispatcherDefinitionService, taskExecutionService, taskFileStorage, workflowService,
+            taskDispatcherDefinitionService, taskExecutionService, taskFileStorage, testJobRegistry, workflowService,
             workflowNodeOutputFacade, workflowTestConfigurationService, taskStateFacade, testRunExecutor,
             transientTestWorkflows);
     }
