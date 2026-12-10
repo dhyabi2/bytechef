@@ -9,10 +9,12 @@ package com.bytechef.ee.automation.workflow.execution.remote.grpc;
 
 import com.bytechef.atlas.execution.domain.Job;
 import com.bytechef.automation.workflow.execution.dto.WorkflowExecutionDTO;
+import com.bytechef.automation.workflow.execution.dto.WorkflowExecutionSource;
 import com.bytechef.automation.workflow.execution.facade.ProjectWorkflowExecutionFacade;
 import com.bytechef.ee.automation.workflow.execution.remote.grpc.proto.GetTriggerExecutionWorkflowExecutionRequest;
 import com.bytechef.ee.automation.workflow.execution.remote.grpc.proto.GetWorkflowExecutionRequest;
 import com.bytechef.ee.automation.workflow.execution.remote.grpc.proto.GetWorkflowExecutionsRequest;
+import com.bytechef.ee.automation.workflow.execution.remote.grpc.proto.GetWorkspaceWorkflowExecutionRequest;
 import com.bytechef.ee.automation.workflow.execution.remote.grpc.proto.ProjectWorkflowExecutionRemoteServiceGrpc;
 import com.bytechef.ee.automation.workflow.execution.remote.grpc.proto.RemoteWorkflowExecution;
 import com.bytechef.ee.automation.workflow.execution.remote.grpc.proto.RemoteWorkflowExecutionPage;
@@ -70,6 +72,9 @@ public class ProjectWorkflowExecutionRemoteServiceGrpcServer
         Page<WorkflowExecutionDTO> page = projectWorkflowExecutionFacade.getWorkflowExecutions(
             request.hasEmbedded() ? request.getEmbedded() : null,
             request.hasEnvironmentId() ? request.getEnvironmentId() : null,
+            request.hasWorkflowExecutionSource()
+                ? WorkflowExecutionSource.valueOf(request.getWorkflowExecutionSource())
+                : WorkflowExecutionSource.PROJECT_DEPLOYMENT,
             request.hasJobStatus() ? Job.Status.valueOf(request.getJobStatus()) : null,
             workflowExecutionProtoMapper.toInstant(request.hasJobStartDate(), request.getJobStartDate()),
             workflowExecutionProtoMapper.toInstant(request.hasJobEndDate(), request.getJobEndDate()),
@@ -79,6 +84,34 @@ public class ProjectWorkflowExecutionRemoteServiceGrpcServer
             request.hasWorkflowId() ? request.getWorkflowId() : null,
             request.hasProjectVersion() ? request.getProjectVersion() : null, request.getWorkspaceId(),
             request.getPageNumber());
+
+        responseObserver.onNext(workflowExecutionProtoMapper.toProto(page));
+        responseObserver.onCompleted();
+    }
+
+    @Override
+    public void getWorkspaceWorkflowExecution(
+        GetWorkspaceWorkflowExecutionRequest request, StreamObserver<RemoteWorkflowExecution> responseObserver) {
+
+        WorkflowExecutionDTO workflowExecutionDTO = projectWorkflowExecutionFacade.getWorkspaceWorkflowExecution(
+            request.getWorkspaceId(), request.getEnvironmentId(), request.getId());
+
+        responseObserver.onNext(workflowExecutionProtoMapper.toProto(workflowExecutionDTO));
+        responseObserver.onCompleted();
+    }
+
+    @Override
+    public void getWorkspaceWorkflowExecutions(
+        GetWorkflowExecutionsRequest request, StreamObserver<RemoteWorkflowExecutionPage> responseObserver) {
+
+        Page<WorkflowExecutionDTO> page = projectWorkflowExecutionFacade.getWorkspaceWorkflowExecutions(
+            request.getWorkspaceId(), request.getEnvironmentId(),
+            request.hasJobStatus() ? Job.Status.valueOf(request.getJobStatus()) : null,
+            workflowExecutionProtoMapper.toInstant(request.hasJobStartDate(), request.getJobStartDate()),
+            workflowExecutionProtoMapper.toInstant(request.hasJobEndDate(), request.getJobEndDate()),
+            request.hasProjectId() ? request.getProjectId() : null,
+            request.hasProjectDeploymentId() ? request.getProjectDeploymentId() : null,
+            request.hasWorkflowId() ? request.getWorkflowId() : null, request.getPageNumber());
 
         responseObserver.onNext(workflowExecutionProtoMapper.toProto(page));
         responseObserver.onCompleted();

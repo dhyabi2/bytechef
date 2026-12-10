@@ -35,7 +35,9 @@ import com.bytechef.ee.platform.component.remote.grpc.proto.WebhookEnableOutputR
 import com.bytechef.ee.platform.component.remote.grpc.proto.WebhookResponseResult;
 import com.bytechef.ee.remote.grpc.JsonBytes;
 import com.bytechef.ee.remote.grpc.ProtoJsonMapper;
+import com.bytechef.platform.ai.usage.AiUsageContext;
 import com.bytechef.platform.component.ComponentConnection;
+import com.bytechef.platform.component.definition.ai.agent.McpRemoteTool;
 import com.bytechef.platform.component.domain.ActionDefinition;
 import com.bytechef.platform.component.domain.ClusterElementDefinition;
 import com.bytechef.platform.component.domain.ComponentDefinition;
@@ -70,6 +72,9 @@ import tools.jackson.databind.ObjectMapper;
  */
 public class ComponentProtoMapper {
 
+    private static final TypeReference<AiUsageContext> AI_USAGE_CONTEXT_TYPE_REFERENCE = new TypeReference<>() {};
+    private static final TypeReference<List<McpRemoteTool>> MCP_REMOTE_TOOLS_TYPE_REFERENCE =
+        new TypeReference<>() {};
     private static final TypeReference<WebhookResponse> WEBHOOK_RESPONSE_TYPE_REFERENCE = new TypeReference<>() {};
 
     private final JsonBytes jsonBytes;
@@ -83,12 +88,22 @@ public class ComponentProtoMapper {
                 .build());
     }
 
+    public @Nullable AiUsageContext toAiUsageContext(ByteString bytes) {
+        return jsonBytes.read(bytes, AI_USAGE_CONTEXT_TYPE_REFERENCE);
+    }
+
     public ByteString toBytes(@Nullable Object value) {
         return jsonBytes.write(value);
     }
 
     public @Nullable Map<String, Object> toMap(ByteString bytes) {
         return jsonBytes.readMap(bytes);
+    }
+
+    public List<McpRemoteTool> toMcpRemoteTools(ByteString bytes) {
+        List<McpRemoteTool> mcpRemoteTools = jsonBytes.read(bytes, MCP_REMOTE_TOOLS_TYPE_REFERENCE);
+
+        return mcpRemoteTools == null ? List.of() : mcpRemoteTools;
     }
 
     public @Nullable Object toObject(ByteString bytes) {
