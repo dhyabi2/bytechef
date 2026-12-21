@@ -18,6 +18,7 @@ package com.bytechef.platform.user.web.rest;
 
 import static com.bytechef.platform.user.web.rest.MultiTenantAccountControllerIntTest.MultiTenantAccountControllerConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -47,6 +48,7 @@ import com.bytechef.tenant.service.TenantService;
 import com.zaxxer.hikari.HikariDataSource;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.net.InetAddress;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -123,12 +125,12 @@ class MultiTenantAccountControllerIntTest {
     private UserService userService;
 
     @AfterAll
-    public static void afterAll() {
+    static void afterAll() {
         TenantContext.resetCurrentTenantId();
     }
 
     @BeforeEach
-    public void beforeEach() {
+    void beforeEach() {
         List<String> tenantIds = tenantService.getTenantIds();
 
         for (String tenantId : tenantIds) {
@@ -1002,24 +1004,18 @@ class MultiTenantAccountControllerIntTest {
         assertThat(publicUser.getActivationKey()).isEqualTo(user.getActivationKey());
     }
 
-    private void awaitBackendWaitingOnRowLock() throws InterruptedException {
+    private void awaitBackendWaitingOnRowLock() {
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
 
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-
-        while (System.nanoTime() < deadline) {
-            Integer waitingBackends = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%FOR UPDATE%'",
-                Integer.class);
-
-            if (waitingBackends != null && waitingBackends > 0) {
-                return;
-            }
-
-            Thread.sleep(10);
-        }
-
-        throw new AssertionError("The second activation never waited on the sign-up row lock");
+        await().atMost(Duration.ofSeconds(30))
+            .pollInterval(Duration.ofMillis(10))
+            .untilAsserted(() -> assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE " +
+                        "'%FOR UPDATE%'",
+                    Integer.class))
+                        .as("backends waiting on the sign-up row lock")
+                        .isPositive());
     }
 
     private int performActivation(User user) throws Exception {
