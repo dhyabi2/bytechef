@@ -18,6 +18,9 @@ package com.bytechef.platform.user.web.rest;
 
 import static com.bytechef.platform.user.web.rest.MultiTenantAccountControllerIntTest.MultiTenantAccountControllerConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -51,6 +54,11 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.junit.jupiter.api.AfterAll;
@@ -66,6 +74,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
@@ -104,13 +113,13 @@ class MultiTenantAccountControllerIntTest {
     @Autowired
     private MockMvc restAccountMockMvc;
 
-    @Autowired
+    @MockitoSpyBean
     private TenantService tenantService;
 
     @Autowired
     private UserRepository userRepository;
 
-    @Autowired
+    @MockitoSpyBean
     private UserService userService;
 
     @AfterAll
@@ -349,6 +358,89 @@ class MultiTenantAccountControllerIntTest {
 
             assertThat(updatedUser.isActivated()).isTrue();
         });
+    }
+
+    @Test
+    void testActivateAccountKeepsSignUpPendingWhenTenantCreationFails() throws Exception {
+        User user = savePendingSignUp("tenant-creation-fails", "create-fails-key");
+
+        doThrow(new IllegalStateException("Tenant schema could not be created"))
+            .doCallRealMethod()
+            .when(tenantService)
+            .createTenant();
+
+        restAccountMockMvc.perform(get("/api/activate?key={activationKey}", user.getActivationKey()))
+            .andExpect(status().isInternalServerError());
+
+        assertSignUpPending(user);
+        assertThat(tenantService.getTenantIds()).isEmpty();
+
+        restAccountMockMvc.perform(get("/api/activate?key={activationKey}", user.getActivationKey()))
+            .andExpect(status().isOk());
+
+        assertSignUpActivatedWithTenant(user);
+    }
+
+    @Test
+    void testActivateAccountDropsTenantWhenSavingTenantUserFails() throws Exception {
+        User user = savePendingSignUp("tenant-user-save-fails", "save-fails-key");
+
+        doThrow(new IllegalStateException("Tenant user could not be saved"))
+            .doCallRealMethod()
+            .when(userService)
+            .save(any(User.class));
+
+        restAccountMockMvc.perform(get("/api/activate?key={activationKey}", user.getActivationKey()))
+            .andExpect(status().isInternalServerError());
+
+        assertSignUpPending(user);
+        assertThat(tenantService.getTenantIds()).isEmpty();
+
+        restAccountMockMvc.perform(get("/api/activate?key={activationKey}", user.getActivationKey()))
+            .andExpect(status().isOk());
+
+        assertSignUpActivatedWithTenant(user);
+    }
+
+    @Test
+    void testConcurrentActivationsCreateOneTenant() throws Exception {
+        User user = savePendingSignUp("concurrent-activation", "concurrent-key");
+
+        CountDownLatch tenantCreationStartedLatch = new CountDownLatch(1);
+        CountDownLatch secondActivationBlockedLatch = new CountDownLatch(1);
+
+        doAnswer(invocation -> {
+            tenantCreationStartedLatch.countDown();
+
+            assertThat(secondActivationBlockedLatch.await(30, TimeUnit.SECONDS)).isTrue();
+
+            return invocation.callRealMethod();
+        }).when(tenantService)
+            .createTenant();
+
+        ExecutorService executorService = Executors.newFixedThreadPool(2);
+
+        List<Integer> statuses;
+
+        try {
+            Future<Integer> firstActivation = executorService.submit(() -> performActivation(user));
+
+            assertThat(tenantCreationStartedLatch.await(30, TimeUnit.SECONDS)).isTrue();
+
+            Future<Integer> secondActivation = executorService.submit(() -> performActivation(user));
+
+            awaitBackendWaitingOnRowLock();
+
+            secondActivationBlockedLatch.countDown();
+
+            statuses = List.of(firstActivation.get(60, TimeUnit.SECONDS), secondActivation.get(60, TimeUnit.SECONDS));
+        } finally {
+            executorService.shutdownNow();
+        }
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 500);
+
+        assertSignUpActivatedWithTenant(user);
     }
 
     @Test
@@ -880,6 +972,73 @@ class MultiTenantAccountControllerIntTest {
         user.setInvited(activationKey != null);
 
         return user;
+    }
+
+    private void assertSignUpActivatedWithTenant(User user) {
+        User publicUser = userRepository.findByLogin(user.getLogin())
+            .orElseThrow();
+
+        assertThat(publicUser.isActivated()).isTrue();
+        assertThat(publicUser.getActivationKey()).isNull();
+
+        List<String> tenantIds = tenantService.getTenantIds();
+
+        assertThat(tenantIds).hasSize(1);
+
+        TenantContext.runWithTenantId(tenantIds.getFirst(), () -> {
+            User tenantUser = userRepository.findByLogin(user.getLogin())
+                .orElseThrow();
+
+            assertThat(tenantUser.isActivated()).isTrue();
+            assertThat(tenantUser.getActivationKey()).isNull();
+        });
+    }
+
+    private void assertSignUpPending(User user) {
+        User publicUser = userRepository.findByLogin(user.getLogin())
+            .orElseThrow();
+
+        assertThat(publicUser.isActivated()).isFalse();
+        assertThat(publicUser.getActivationKey()).isEqualTo(user.getActivationKey());
+    }
+
+    private void awaitBackendWaitingOnRowLock() throws InterruptedException {
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+
+        while (System.nanoTime() < deadline) {
+            Integer waitingBackends = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%FOR UPDATE%'",
+                Integer.class);
+
+            if (waitingBackends != null && waitingBackends > 0) {
+                return;
+            }
+
+            Thread.sleep(10);
+        }
+
+        throw new AssertionError("The second activation never waited on the sign-up row lock");
+    }
+
+    private int performActivation(User user) throws Exception {
+        return restAccountMockMvc.perform(get("/api/activate?key={activationKey}", user.getActivationKey()))
+            .andReturn()
+            .getResponse()
+            .getStatus();
+    }
+
+    private User savePendingSignUp(String login, String activationKey) {
+        User user = new User();
+
+        user.setLogin(login);
+        user.setEmail(login + "@example.com");
+        user.setPassword(RandomStringUtils.randomAlphanumeric(60));
+        user.setActivated(false);
+        user.setActivationKey(activationKey);
+
+        return userRepository.save(user);
     }
 
     @TestConfiguration
