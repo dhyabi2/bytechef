@@ -28,6 +28,11 @@ import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
+import jakarta.servlet.Servlet;
+import jakarta.servlet.ServletConfig;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -219,7 +224,8 @@ public final class StubMcpServer implements AutoCloseable {
 
             Context context = tomcat.addContext("", baseDir.toString());
 
-            Wrapper wrapper = Tomcat.addServlet(context, "mcp", transportProvider);
+            Wrapper wrapper = Tomcat.addServlet(
+                context, "mcp", new ApplicationClassLoaderServlet(transportProvider));
 
             wrapper.setAsyncSupported(true);
 
@@ -233,6 +239,55 @@ public final class StubMcpServer implements AutoCloseable {
             throw new UncheckedIOException(ioException);
         } catch (LifecycleException lifecycleException) {
             throw new IllegalStateException(lifecycleException);
+        }
+    }
+
+    /**
+     * Serves requests with the class loader of the application instead of the one of the web application. Reactor's
+     * shared threads, which run the tool handlers, inherit it from the request that creates them and outlive this
+     * server; with the web application's class loader they fail in the next server because it is stopped by then.
+     */
+    private static final class ApplicationClassLoaderServlet implements Servlet {
+
+        private final HttpServletStreamableServerTransportProvider transportProvider;
+
+        private ApplicationClassLoaderServlet(HttpServletStreamableServerTransportProvider transportProvider) {
+            this.transportProvider = transportProvider;
+        }
+
+        @Override
+        public void init(ServletConfig servletConfig) throws ServletException {
+            transportProvider.init(servletConfig);
+        }
+
+        @Override
+        public ServletConfig getServletConfig() {
+            return transportProvider.getServletConfig();
+        }
+
+        @Override
+        public String getServletInfo() {
+            return transportProvider.getServletInfo();
+        }
+
+        @Override
+        public void service(ServletRequest request, ServletResponse response) throws ServletException, IOException {
+            Thread currentThread = Thread.currentThread();
+
+            ClassLoader contextClassLoader = currentThread.getContextClassLoader();
+
+            currentThread.setContextClassLoader(StubMcpServer.class.getClassLoader());
+
+            try {
+                transportProvider.service(request, response);
+            } finally {
+                currentThread.setContextClassLoader(contextClassLoader);
+            }
+        }
+
+        @Override
+        public void destroy() {
+            transportProvider.destroy();
         }
     }
 }
