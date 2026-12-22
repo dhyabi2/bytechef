@@ -19,6 +19,8 @@ package com.bytechef.security.web.filter;
 import com.bytechef.platform.user.exception.TotpLockedException;
 import com.bytechef.platform.user.service.UserService;
 import com.bytechef.security.web.authentication.TwoFactorAuthentication;
+import com.bytechef.security.web.authentication.TwoFactorSuccessHandler;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,7 +42,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * Handles {@code POST /api/mfa/verify} requests. Reads the TOTP code from the request body, verifies it against the
- * user's stored secret, and either restores the primary authentication or returns 401.
+ * user's stored secret, and restores the primary authentication, returns 401 when the code is wrong, or returns 429
+ * when verification is locked. The persistent login requested at sign-in is issued only after the code is verified.
  *
  * @author Ivica Cardic
  */
@@ -49,10 +52,16 @@ import tools.jackson.databind.ObjectMapper;
 public class TwoFactorVerificationFilter extends OncePerRequestFilter {
 
     private final ObjectMapper objectMapper;
+    private final TwoFactorSuccessHandler twoFactorSuccessHandler;
     private final UserService userService;
 
-    TwoFactorVerificationFilter(ObjectMapper objectMapper, UserService userService) {
+    @SuppressFBWarnings("EI")
+    TwoFactorVerificationFilter(
+        ObjectMapper objectMapper, TwoFactorSuccessHandler twoFactorSuccessHandler,
+        UserService userService) {
+
         this.objectMapper = objectMapper;
+        this.twoFactorSuccessHandler = twoFactorSuccessHandler;
         this.userService = userService;
     }
 
@@ -115,6 +124,9 @@ public class TwoFactorVerificationFilter extends OncePerRequestFilter {
             securityContext.setAuthentication(twoFactorAuthentication.getPrimary());
 
             new HttpSessionSecurityContextRepository().saveContext(securityContext, request, response);
+
+            twoFactorSuccessHandler.onTwoFactorSuccess(
+                request, response, twoFactorAuthentication.getPrimary());
 
             response.setStatus(HttpStatus.OK.value());
         } else {
