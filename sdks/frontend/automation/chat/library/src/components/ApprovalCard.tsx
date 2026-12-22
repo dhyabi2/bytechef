@@ -9,7 +9,12 @@ import {
     validateApprovalForm,
 } from '@/utils/approval-form';
 import type {ApprovalFormValuesType} from '@/utils/approval-form';
-import {ApprovalResumeError, isAcceptedResumeResponse, toApprovalResumeError} from '@/utils/approval-utils';
+import {
+    ApprovalResumeError,
+    getSafeFormUrl,
+    isAcceptedResumeResponse,
+    toApprovalResumeError,
+} from '@/utils/approval-utils';
 import {Button} from './ui/button';
 
 export const ApprovalCard: FC = () => {
@@ -34,9 +39,11 @@ const ApprovalCardContent: FC<{pendingApproval: PendingApprovalI}> = ({pendingAp
     const [editedFieldNames, setEditedFieldNames] = useState<ReadonlySet<string>>(() => new Set());
     const [error, setError] = useState<string | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const [notAllowed, setNotAllowed] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [values, setValues] = useState<ApprovalFormValuesType>(() => getApprovalFormDefaultValues(inputs));
 
+    const formUrl = getSafeFormUrl(pendingApproval.formUrl);
     const title = pendingApproval.formTitle || 'Approval requested';
     const showCommentField = !hasCommentField(inputs);
 
@@ -53,6 +60,7 @@ const ApprovalCardContent: FC<{pendingApproval: PendingApprovalI}> = ({pendingAp
 
         setSubmitting(true);
         setError(null);
+        setNotAllowed(false);
 
         const body: Record<string, unknown> = {...toApprovalFormData(inputs, values, editedFieldNames), approved};
         const trimmedComment = comment.trim();
@@ -91,6 +99,7 @@ const ApprovalCardContent: FC<{pendingApproval: PendingApprovalI}> = ({pendingAp
 
             const userMessage = resolveError instanceof ApprovalResumeError ? resolveError.userMessage : null;
 
+            setNotAllowed(resolveError instanceof ApprovalResumeError && resolveError.notAllowed);
             setError(userMessage ?? 'Failed to submit your decision. Please try again.');
         } finally {
             setSubmitting(false);
@@ -142,7 +151,16 @@ const ApprovalCardContent: FC<{pendingApproval: PendingApprovalI}> = ({pendingAp
 
             {error && (
                 <div className="text-destructive" role="alert">
-                    {error}
+                    {notAllowed && formUrl ? (
+                        <>
+                            You can&apos;t answer this here. Open the form and sign in to answer.{' '}
+                            <a className="underline" href={formUrl} rel="noreferrer" target="_blank">
+                                Open the approval form
+                            </a>
+                        </>
+                    ) : (
+                        error
+                    )}
                 </div>
             )}
 

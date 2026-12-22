@@ -55,6 +55,66 @@ describe('ApprovalCard without an approval resolution provider', () => {
     });
 });
 
+describe('ApprovalCard refused with 403', () => {
+    const fetchSpy = vi.fn<typeof fetch>();
+    const originalFetch = globalThis.fetch;
+
+    const FORM_URL = 'https://bytechef.example.com/resume/abc';
+
+    const renderRefusedCard = async (title: string, formUrl?: string) => {
+        fetchSpy.mockResolvedValue(new Response(JSON.stringify({title}), {status: 403}));
+
+        useChatStore.setState({messages: [], pendingApproval: {...PENDING_APPROVAL, formUrl}});
+
+        render(<ApprovalCard />);
+
+        expect(screen.queryByRole('link')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', {name: 'Approve'}));
+
+        return screen.findByRole('alert');
+    };
+
+    beforeEach(() => {
+        globalThis.fetch = fetchSpy;
+
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+
+        vi.restoreAllMocks();
+    });
+
+    it('links the form next to the error when the person is not allowed to answer here', async () => {
+        const alert = await renderRefusedCard('Not allowed', FORM_URL);
+
+        expect(alert).toHaveTextContent("You can't answer this here. Open the form and sign in to answer.");
+        expect(screen.getByRole('link', {name: 'Open the approval form'})).toHaveAttribute('href', FORM_URL);
+        expect(screen.getByRole('button', {name: 'Approve'})).toBeEnabled();
+    });
+
+    it.each([undefined, 'javascript:alert(1)'])(
+        'does not mention a form without a usable link (%s)',
+        async (formUrl) => {
+            const alert = await renderRefusedCard('Not allowed', formUrl);
+
+            expect(alert).toHaveTextContent(/^You can't answer this\. Ask the person who set it up for access\.$/);
+            expect(screen.queryByRole('link')).not.toBeInTheDocument();
+        }
+    );
+
+    it('keeps the approver message and shows no link when a reviewer is required', async () => {
+        const alert = await renderRefusedCard('Reviewer required', FORM_URL);
+
+        expect(alert).toHaveTextContent(
+            /^This request needs an identified approver\. It is still open for an administrator to approve\.$/
+        );
+        expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    });
+});
+
 describe('ApprovalCard with form inputs', () => {
     const fetchSpy = vi.fn<typeof fetch>();
     const originalFetch = globalThis.fetch;

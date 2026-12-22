@@ -88,6 +88,7 @@ describe('AutomationChatProvider approvals', () => {
             expiresAt: undefined,
             formDescription: undefined,
             formTitle: 'Approve refund',
+            formUrl: 'https://forms.example.com/resume/abc',
             resumeUrl: 'https://bytechef.example.com/job/resume/abc',
         });
     });

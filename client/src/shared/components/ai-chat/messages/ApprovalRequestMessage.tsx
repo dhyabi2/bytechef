@@ -24,8 +24,14 @@ export interface ApprovalRequestDataI {
     inputs?: unknown[];
     jobId?: string;
     kind: 'approval-request';
+    requestKind?: string;
     resumeId: string;
 }
+
+const HEADERS_BY_REQUEST_KIND: Record<string, string> = {
+    FORM: 'Form',
+    QUESTION: 'Question',
+};
 
 const TEST_RUN_INPUTS_MESSAGE =
     'This approval has inputs, which test runs do not support yet. Approve or deny without them.';
@@ -137,7 +143,8 @@ const ApprovalRequestMessage = ({data}: DataMessagePartProps<ApprovalRequestData
         <div className="mt-2 flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3">
             <div className="flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
                 <ShieldCheckIcon className="size-3.5" />
-                Approval required
+
+                {(data.requestKind && HEADERS_BY_REQUEST_KIND[data.requestKind]) || 'Approval required'}
             </div>
 
             {!testRun && !data.hasInputs && resolved === null && expiryLabel && (
@@ -149,7 +156,7 @@ const ApprovalRequestMessage = ({data}: DataMessagePartProps<ApprovalRequestData
                     {resolved ? 'Approved — the workflow is continuing.' : 'Discarded.'}
                 </div>
             ) : data.hasInputs && !testRun ? (
-                <ApprovalForm id={resumeId} showHeader submitHandler={submitHandler} />
+                <ApprovalForm formUrl={data.formUrl} id={resumeId} inChat showHeader submitHandler={submitHandler} />
             ) : (
                 <>
                     <div className="text-sm font-semibold">{data.formTitle || 'Approval requested'}</div>

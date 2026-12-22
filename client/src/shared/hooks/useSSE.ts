@@ -17,7 +17,7 @@ export type UseSSEOptionsType = {
 
     onRequestAbort?: (request: SSERequestType) => void;
 
-    onRequestError?: (status: number | null, request: SSERequestType) => void;
+    onRequestError?: (status: number | null, request: SSERequestType, problemTitle?: string) => void;
 
     onRequestSuccess?: (request: SSERequestType) => void;
 };
@@ -29,6 +29,12 @@ export type UseSSEResultType<T = unknown> = {
     connectionState: 'CONNECTING' | 'CONNECTED' | 'ERROR' | 'CLOSED';
     close: () => void;
 };
+
+async function getProblemTitle(response: Response): Promise<string | undefined> {
+    const problemDetail = await response.json().catch(() => null);
+
+    return typeof problemDetail?.title === 'string' ? problemDetail.title : undefined;
+}
 
 function parseAndDispatchSSE(
     chunk: string,
@@ -156,11 +162,19 @@ export const useSSE = <T = unknown>(request: SSERequestType, options: UseSSEOpti
                 }
 
                 if (!response.ok || !response.body) {
+                    const problemTitle = response.status === 403 ? await getProblemTitle(response) : undefined;
+
+                    if (controller.signal.aborted || abortControllerRef.current !== controller) {
+                        onRequestAbortRef.current?.(request);
+
+                        return;
+                    }
+
                     setError(`HTTP ${response.status}`);
                     setErrorStatus(response.status);
                     setConnectionState('ERROR');
 
-                    onRequestErrorRef.current?.(response.status, request);
+                    onRequestErrorRef.current?.(response.status, request, ...(problemTitle ? [problemTitle] : []));
 
                     return;
                 }

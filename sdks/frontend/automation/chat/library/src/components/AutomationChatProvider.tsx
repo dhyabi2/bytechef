@@ -177,6 +177,7 @@ export const AutomationChatProvider = memo(function AutomationChatProvider({
                     expiresAt: event.expiresAt,
                     formDescription: event.formDescription,
                     formTitle: event.formTitle,
+                    formUrl: event.formUrl,
                     inputs: inputs.length > 0 ? inputs : undefined,
                     resumeUrl: approvalResumeUrl,
                 });

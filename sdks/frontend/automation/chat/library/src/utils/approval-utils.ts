@@ -28,18 +28,22 @@ export interface ApprovalRequestEventI {
 }
 
 export class ApprovalResumeError extends Error {
+    readonly notAllowed: boolean;
     readonly userMessage: string | null;
 
-    constructor(status: number, userMessage: string | null) {
+    constructor(status: number, userMessage: string | null, notAllowed = false) {
         super(`Resume request was not accepted (status ${status})`);
 
         this.name = 'ApprovalResumeError';
+        this.notAllowed = notAllowed;
         this.userMessage = userMessage;
     }
 }
 
 const EVENT_STREAM_CONTENT_TYPE = 'text/event-stream';
 const JSON_CONTENT_TYPE = 'application/json';
+const NOT_ALLOWED_TITLE = 'Not allowed';
+const WEB_ADDRESS_PATTERN = /^https?:\/\//i;
 
 export function formatApprovalRequest(event: ApprovalRequestEventI): string {
     const title = event.formTitle || 'Approval requested';
@@ -95,6 +99,10 @@ export function getApprovalResumeUrl(
     return `${origin}/job/resume/${encodeURIComponent(event.resumeId)}`;
 }
 
+export function getSafeFormUrl(formUrl?: string): string | null {
+    return formUrl && WEB_ADDRESS_PATTERN.test(formUrl) ? formUrl : null;
+}
+
 export function isEventStreamResponse(response: Response): boolean {
     const contentType = response.headers.get('content-type') ?? '';
 
@@ -114,6 +122,16 @@ export async function toApprovalResumeError(response: Response): Promise<Approva
     }
 
     if (status === 403) {
+        const problemDetail = (await response.json().catch(() => null)) as {title?: unknown} | null;
+
+        if (problemDetail?.title === NOT_ALLOWED_TITLE) {
+            return new ApprovalResumeError(
+                status,
+                "You can't answer this. Ask the person who set it up for access.",
+                true
+            );
+        }
+
         return new ApprovalResumeError(
             status,
             'This request needs an identified approver. It is still open for an administrator to approve.'

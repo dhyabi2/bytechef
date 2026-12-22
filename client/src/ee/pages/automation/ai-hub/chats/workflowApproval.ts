@@ -34,6 +34,7 @@ export function toApprovalRequestData(value: unknown): ApprovalRequestDataI | nu
             approvalRequest.hasInputs === true ||
             (Array.isArray(approvalRequest.inputs) && approvalRequest.inputs.length > 0),
         kind: 'approval-request',
+        requestKind: toOptionalString(approvalRequest.requestKind),
         resumeId: approvalRequest.resumeId,
     };
 }
