@@ -1,12 +1,17 @@
 import {FieldType, PRODUCTION_ENVIRONMENT, toEnvironmentName} from '@/shared/constants';
-import {useResumeJobMutation} from '@/shared/mutations/platform/resumeJobs.mutations';
+import {ResponseError} from '@/shared/middleware/platform/workflow/execution';
+import {SignInRequiredError, useResumeJobMutation} from '@/shared/mutations/platform/resumeJobs.mutations';
 import {useGetApprovalFormQuery} from '@/shared/queries/platform/approvalForms.queries';
+import {useAuthenticationStore} from '@/shared/stores/useAuthenticationStore';
 import {useEffect, useMemo, useState} from 'react';
 import {useForm} from 'react-hook-form';
+import {useShallow} from 'zustand/react/shallow';
 
 interface ApprovalFormInputI {
+    fieldLabel?: string;
     fieldName?: string;
     fieldType?: number;
+    required?: boolean;
 }
 
 export const toSubmittedValues = (
@@ -46,17 +51,115 @@ export const toSubmittedValues = (
     return submittedValues;
 };
 
+const FORM_REQUEST_KIND = 'FORM';
+
+const ANSWER_REQUEST_KINDS = new Set(['QUESTION', FORM_REQUEST_KIND]);
+
+export const isFormRequest = (requestKind: string | undefined): boolean => requestKind === FORM_REQUEST_KIND;
+
+export const isAnswerRequest = (requestKind: string | undefined): boolean =>
+    requestKind !== undefined && ANSWER_REQUEST_KINDS.has(requestKind);
+
+const toDefaultTitle = (requestKind: string | undefined): string => {
+    if (isFormRequest(requestKind)) {
+        return 'Form';
+    }
+
+    return isAnswerRequest(requestKind) ? 'Question' : 'Approval Request';
+};
+
+export const NO_ANSWER_MESSAGE = 'Answer at least one question.';
+
+export const findMissingRequiredField = (
+    inputs: ApprovalFormInputI[] | undefined,
+    answerValues: Record<string, unknown>
+): string | undefined => {
+    const missingInput = (inputs || []).find((input) => {
+        const {fieldName, fieldType, required} = input;
+
+        if (!required || !fieldName || fieldType === FieldType.CUSTOM_HTML) {
+            return false;
+        }
+
+        const value = answerValues[fieldName];
+
+        return value === undefined || value === null || value === false;
+    });
+
+    return missingInput ? missingInput.fieldLabel || missingInput.fieldName : undefined;
+};
+
+export const toAnswerValues = (values: Record<string, unknown>): Record<string, unknown> => {
+    const answerValues: Record<string, unknown> = {};
+
+    Object.entries(values).forEach(([fieldName, value]) => {
+        if (typeof value === 'string') {
+            const trimmedValue = value.trim();
+
+            if (trimmedValue !== '') {
+                answerValues[fieldName] = trimmedValue;
+            }
+
+            return;
+        }
+
+        if (Array.isArray(value)) {
+            if (value.length > 0) {
+                answerValues[fieldName] = value;
+            }
+
+            return;
+        }
+
+        if (value !== undefined && value !== null) {
+            answerValues[fieldName] = value;
+        }
+    });
+
+    return answerValues;
+};
+
+export type AccessProblemType = 'NOT_ALLOWED' | 'SIGN_IN_REQUIRED';
+
+const getAccessProblem = (
+    loadError: Error | null,
+    submitError: Error | null,
+    authenticated: boolean
+): AccessProblemType | null => {
+    const loadStatus = loadError instanceof ResponseError ? loadError.response.status : undefined;
+
+    if (loadStatus === 403) {
+        return 'NOT_ALLOWED';
+    }
+
+    if (loadStatus === 401 || submitError instanceof SignInRequiredError) {
+        return authenticated ? 'NOT_ALLOWED' : 'SIGN_IN_REQUIRED';
+    }
+
+    return null;
+};
+
 interface UseApprovalFormOptionsI {
-    onSubmitted?: (approved: boolean) => void;
+    inChat?: boolean;
+
+    onSubmitted?: (approved?: boolean) => void;
 
     submitOverride?: (data: Record<string, unknown>, approved: boolean) => Promise<void>;
 }
 
 export default function useApprovalForm(id: string | undefined, options?: UseApprovalFormOptionsI) {
+    const [answerError, setAnswerError] = useState<string | null>(null);
     const [approved, setApproved] = useState<boolean | null>(null);
     const [overrideError, setOverrideError] = useState<string | null>(null);
     const [overrideSubmitted, setOverrideSubmitted] = useState(false);
     const [overrideSubmitting, setOverrideSubmitting] = useState(false);
+
+    const {authenticated, clearAuthentication} = useAuthenticationStore(
+        useShallow((state) => ({
+            authenticated: state.authenticated,
+            clearAuthentication: state.clearAuthentication,
+        }))
+    );
 
     const {data: definition, error, isLoading: loading} = useGetApprovalFormQuery(id ?? '');
 
@@ -67,28 +170,73 @@ export default function useApprovalForm(id: string | undefined, options?: UseApp
         mode: 'onSubmit',
     });
 
+    const accessProblem = getAccessProblem(error, resumeJobMutation.error, authenticated);
+    const answering = isAnswerRequest(definition?.requestKind);
+    const signedInAddress = definition?.respondentsRestricted && !options?.inChat ? {signedIn: true} : {};
+
     const uiDefinition = useMemo(() => {
         if (!definition) {
             return null;
         }
 
-        const {environmentId, formDescription, formTitle, inputs} = definition;
+        const {environmentId, formDescription, formTitle, inputs, requestKind} = definition;
 
         return {
             description: formDescription || '',
             environmentId: environmentId ?? null,
             environmentName: environmentId == null ? null : toEnvironmentName(environmentId ?? PRODUCTION_ENVIRONMENT),
             inputs: inputs || [],
-            title: formTitle || 'Approval Request',
+            title: formTitle || toDefaultTitle(requestKind),
         };
     }, [definition]);
 
-    const handleSubmit = async (values: Record<string, unknown>, approveValue: boolean) => {
+    const handleResumeError = (resumeError: unknown) => {
+        if (resumeError instanceof SignInRequiredError) {
+            clearAuthentication();
+        }
+    };
+
+    const handleSubmit = async (values: Record<string, unknown>, approveValue?: boolean) => {
         if (!id) {
             return;
         }
 
         const submittedValues = toSubmittedValues(definition?.inputs, values);
+
+        if (answering) {
+            const answerValues = toAnswerValues(submittedValues);
+
+            if (isFormRequest(definition?.requestKind)) {
+                const missingField = findMissingRequiredField(definition?.inputs, answerValues);
+
+                if (missingField) {
+                    setAnswerError(`${missingField} is required.`);
+
+                    return;
+                }
+            } else if (Object.keys(answerValues).length === 0) {
+                setAnswerError(NO_ANSWER_MESSAGE);
+
+                return;
+            }
+
+            setAnswerError(null);
+
+            try {
+                await resumeJobMutation.mutateAsync({data: answerValues, id, ...signedInAddress});
+
+                options?.onSubmitted?.();
+            } catch (resumeError) {
+                // error surfaced via resumeJobMutation.error
+                handleResumeError(resumeError);
+            }
+
+            return;
+        }
+
+        if (approveValue === undefined) {
+            return;
+        }
 
         if (options?.submitOverride) {
             setOverrideSubmitting(true);
@@ -111,15 +259,23 @@ export default function useApprovalForm(id: string | undefined, options?: UseApp
         }
 
         try {
-            await resumeJobMutation.mutateAsync({approved: approveValue, data: submittedValues, id});
+            await resumeJobMutation.mutateAsync({
+                approved: approveValue,
+                data: submittedValues,
+                id,
+                ...signedInAddress,
+            });
 
-            setApproved(approveValue);
+            setApproved(approveValue ?? null);
 
             options?.onSubmitted?.(approveValue);
-        } catch {
+        } catch (resumeError) {
             // error surfaced via resumeJobMutation.error
+            handleResumeError(resumeError);
         }
     };
+
+    const usesOverride = !!options?.submitOverride && !answering;
 
     useEffect(() => {
         if (definition?.inputs) {
@@ -144,15 +300,18 @@ export default function useApprovalForm(id: string | undefined, options?: UseApp
     }, [definition, form]);
 
     return {
+        accessProblem,
+        answering,
         approved,
         definition,
         error,
         form,
+        formRequest: isFormRequest(definition?.requestKind),
         handleSubmit,
         loading,
-        submitError: options?.submitOverride ? overrideError : (resumeJobMutation.error?.message ?? null),
-        submitted: options?.submitOverride ? overrideSubmitted : resumeJobMutation.isSuccess,
-        submitting: options?.submitOverride ? overrideSubmitting : resumeJobMutation.isPending,
+        submitError: usesOverride ? overrideError : (answerError ?? resumeJobMutation.error?.message ?? null),
+        submitted: usesOverride ? overrideSubmitted : resumeJobMutation.isSuccess,
+        submitting: usesOverride ? overrideSubmitting : resumeJobMutation.isPending,
         uiDefinition,
     };
 }
