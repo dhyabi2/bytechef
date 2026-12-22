@@ -445,8 +445,8 @@ export const ChatRuntimeProvider = memo(function ChatRuntimeProvider({
         onRequestAbort: (request) => {
             takePendingResume(request)?.reject(new ResumeError(null));
         },
-        onRequestError: (status, request) => {
-            takePendingResume(request)?.reject(new ResumeError(status));
+        onRequestError: (status, request, problemTitle) => {
+            takePendingResume(request)?.reject(new ResumeError(status, problemTitle));
         },
         onRequestSuccess: (request) => {
             const pending = takePendingResume(request);
