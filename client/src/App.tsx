@@ -24,6 +24,7 @@ import {useHelpHub} from '@/shared/hooks/useHelpHub';
 import {useLoadEmbeddedScopes} from '@/shared/hooks/useLoadEmbeddedScopes';
 import {useLoadWorkspaceScopes} from '@/shared/hooks/useLoadWorkspaceScopes';
 import {useOnLogout} from '@/shared/hooks/useOnLogout';
+import {useResendTestRunStops} from '@/shared/hooks/useResendTestRunStops';
 import {useClearRetainedListStatesOnLeave} from '@/shared/hooks/useRetainedListState';
 import {useViewableEmbeddedPageHrefs} from '@/shared/hooks/useViewableEmbeddedPageHrefs';
 import {MobileTopNavigation} from '@/shared/layout/MobileTopNavigation';
@@ -93,6 +94,7 @@ function App() {
     const platformMode = resolveShellPlatformMode(location.pathname, currentType);
 
     useFetchInterceptor();
+    useResendTestRunStops();
     useEnvironmentHistory();
 
     useLoadWorkspaceScopes(authenticated ? currentWorkspaceId : undefined);

@@ -128,6 +128,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 import org.springframework.data.jdbc.repository.config.EnableJdbcAuditing;
 import org.springframework.expression.EvaluationContext;
 import org.springframework.expression.MethodExecutor;
@@ -260,6 +261,19 @@ public class TestWorkflowExecutorIntTestConfiguration {
         syncWorkerExecutor.setTaskDecorator(new TenantTaskDecorator());
 
         return syncWorkerExecutor;
+    }
+
+    @Bean(name = "testRunExecutor")
+    TaskExecutor testRunExecutor() {
+        SimpleAsyncTaskExecutor testRunExecutor = new SimpleAsyncTaskExecutor("test-run-");
+
+        ContextPropagatingTaskDecorator contextPropagatingTaskDecorator = new ContextPropagatingTaskDecorator();
+        TenantTaskDecorator tenantTaskDecorator = new TenantTaskDecorator();
+
+        testRunExecutor.setTaskDecorator(
+            runnable -> tenantTaskDecorator.decorate(contextPropagatingTaskDecorator.decorate(runnable)));
+
+        return testRunExecutor;
     }
 
     @Bean

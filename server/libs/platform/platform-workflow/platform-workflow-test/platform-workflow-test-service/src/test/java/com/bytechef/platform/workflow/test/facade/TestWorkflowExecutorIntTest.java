@@ -58,6 +58,7 @@ import com.bytechef.platform.definition.WorkflowNodeType;
 import com.bytechef.platform.domain.OutputResponse;
 import com.bytechef.platform.job.sync.SseStreamBridge;
 import com.bytechef.platform.job.sync.executor.JobSyncExecutor;
+import com.bytechef.platform.security.util.SecurityUtils;
 import com.bytechef.platform.workflow.execution.JobResumeId;
 import com.bytechef.platform.workflow.execution.dto.JobDTO;
 import com.bytechef.platform.workflow.execution.dto.TaskExecutionDTO;
@@ -85,11 +86,13 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -1033,6 +1036,102 @@ class TestWorkflowExecutorIntTest {
     }
 
     @Test
+    void testRunKeepsTheTenantAndTheUserOfItsCaller() throws InterruptedException {
+        setCurrentUser("caller");
+
+        String workflowId = createWorkflow(getEchoWorkflowDefinition());
+        AtomicReference<RunContext> runContextReference = new AtomicReference<>();
+        CountDownLatch whenCompleteLatch = new CountDownLatch(1);
+        RecordingSseStreamBridge sseStreamBridge = new RecordingSseStreamBridge();
+
+        JobSyncExecutor jobSyncExecutor = getJobSyncExecutor();
+
+        ReflectionTestUtils.setField(
+            testWorkflowExecutor, "jobSyncExecutor",
+            createAwaitGatedJobSyncExecutor(
+                jobSyncExecutor,
+                () -> {
+                    Thread thread = Thread.currentThread();
+
+                    runContextReference.set(
+                        new RunContext(
+                            thread.getName(), TenantContext.getCurrentTenantId(),
+                            SecurityUtils.fetchCurrentUserLogin()
+                                .orElse(null)));
+                }));
+
+        try {
+            TenantContext.runWithTenantId(
+                "callerTenant",
+                () -> testWorkflowExecutor.executeAsync(
+                    workflowId, Map.of(), null, ENVIRONMENT_ID, key -> {}, key -> sseStreamBridge,
+                    (key, future) -> {}, key -> whenCompleteLatch.countDown()));
+
+            assertThat(whenCompleteLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            ReflectionTestUtils.setField(testWorkflowExecutor, "jobSyncExecutor", jobSyncExecutor);
+        }
+
+        RunContext runContext = runContextReference.get();
+
+        assertThat(runContext.threadName()).startsWith("test-run-");
+        assertThat(runContext.tenantId()).isEqualTo("callerTenant");
+        assertThat(runContext.userLogin()).isEqualTo("caller");
+
+        WorkflowTestExecutionDTO result = getResult(sseStreamBridge);
+
+        JobDTO jobDTO = result.job();
+
+        assertThat(jobDTO.status()).isEqualTo(Job.Status.COMPLETED);
+    }
+
+    @Test
+    void testRunCompletesWhileMoreRunsWaitThanTheCommonPoolHasThreads() throws InterruptedException {
+        String blockingWorkflowId = createWorkflow(
+            """
+                {
+                    "tasks": [
+                        {"name": "first", "type": "testComponent/v1/block", "parameters": {"gate": "first"}}
+                    ]
+                }
+                """);
+
+        int waitingRunCount = ForkJoinPool.getCommonPoolParallelism() + 1;
+
+        CountDownLatch waitingRunsLatch = new CountDownLatch(waitingRunCount);
+
+        for (int index = 0; index < waitingRunCount; index++) {
+            testWorkflowExecutor.executeAsync(
+                blockingWorkflowId, Map.of(), null, ENVIRONMENT_ID, key -> {}, key -> new RecordingSseStreamBridge(),
+                (key, future) -> {}, key -> waitingRunsLatch.countDown());
+        }
+
+        CountDownLatch whenCompleteLatch = new CountDownLatch(1);
+        RecordingSseStreamBridge sseStreamBridge = new RecordingSseStreamBridge();
+
+        testWorkflowExecutor.executeAsync(
+            createWorkflow(getEchoWorkflowDefinition()), Map.of(), null, ENVIRONMENT_ID, key -> {},
+            key -> sseStreamBridge, (key, future) -> {}, key -> whenCompleteLatch.countDown());
+
+        boolean completed = whenCompleteLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        long waitingRuns = waitingRunsLatch.getCount();
+
+        TaskGate taskGate = taskGates.get("first");
+
+        taskGate.release();
+
+        assertThat(waitingRunsLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        assertThat(waitingRuns).isEqualTo(waitingRunCount);
+        assertThat(completed).isTrue();
+
+        WorkflowTestExecutionDTO result = getResult(sseStreamBridge);
+
+        JobDTO jobDTO = result.job();
+
+        assertThat(jobDTO.status()).isEqualTo(Job.Status.COMPLETED);
+    }
+
+    @Test
     void testStop() throws InterruptedException {
         String workflowId = createWorkflow(
             """
@@ -1658,6 +1757,48 @@ class TestWorkflowExecutorIntTest {
     }
 
     @Test
+    void testStopRightAfterTheStartEventOfAResumeEndsTheRun() throws InterruptedException {
+        String workflowId = createWorkflow(getSuspendThenEchoWorkflowDefinition(true));
+
+        long jobId = startPausableRun(workflowId, new RecordingSseStreamBridge());
+
+        SseStreamBridge stoppingSseStreamBridge = payload -> {
+            if (isEvent("start").test(payload)) {
+                testWorkflowExecutor.stop(jobId);
+            }
+        };
+
+        assertThat(
+            testWorkflowExecutor.resumeAsync(
+                jobId, Map.of("approved", true), key -> stoppingSseStreamBridge, (key, future) -> {}, key -> {}))
+                    .isEqualTo(TestRunResumeOutcome.GONE);
+
+        assertThat(suspendTestCalls.get()).isEqualTo(1);
+        assertThat(getPausedTestRuns().peek(jobId)).isEmpty();
+        assertThat(getJobService().fetchJob(jobId)).isEmpty();
+    }
+
+    @Test
+    void testStopRightAfterTheJobWasClaimedForAResumeEndsTheRun() throws InterruptedException {
+        String workflowId = createWorkflow(getSuspendThenEchoWorkflowDefinition(true));
+
+        long jobId = startPausableRun(workflowId, new RecordingSseStreamBridge());
+
+        RecordingSseStreamBridge resumeSseStreamBridge = new RecordingSseStreamBridge();
+
+        testWorkflowExecutor.resumeAsync(
+            jobId, Map.of("approved", true), key -> resumeSseStreamBridge,
+            (key, future) -> testWorkflowExecutor.stop(jobId), key -> {});
+
+        JobService jobService = getJobService();
+
+        assertThat(waitUntil(() -> jobService.fetchJob(jobId)
+            .isEmpty())).isTrue();
+        assertThat(getPausedTestRuns().peek(jobId)).isEmpty();
+        assertThat(resumeSseStreamBridge.getEventNames()).doesNotContain("result", "suspended");
+    }
+
+    @Test
     void testResumeOfAStoppedRunIsGone() throws InterruptedException {
         String workflowId = createWorkflow(getSuspendThenEchoWorkflowDefinition(true));
 
@@ -2263,6 +2404,9 @@ class TestWorkflowExecutorIntTest {
         }
 
         return condition.getAsBoolean();
+    }
+
+    private record RunContext(String threadName, String tenantId, @Nullable String userLogin) {
     }
 
     private static final class RecordingSseStreamBridge implements SseStreamBridge {

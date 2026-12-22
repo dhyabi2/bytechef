@@ -174,7 +174,7 @@ public class WorkflowTestApiController implements WorkflowTestApi {
     @PostMapping(
         value = "/workflow-tests/{jobId}/resume", consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<SseEmitter> resumeWorkflowTest(
+    public ResponseEntity<?> resumeWorkflowTest(
         @PathVariable String jobId, @RequestBody Map<String, Object> resumeData) {
 
         if (!JobIds.isJobId(jobId)) {
@@ -208,8 +208,7 @@ public class WorkflowTestApiController implements WorkflowTestApi {
             case RESUMED -> ResponseEntity.ok(emitter);
             case GONE -> ResponseEntity.status(HttpStatus.GONE)
                 .build();
-            case FORBIDDEN -> ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .build();
+            case FORBIDDEN -> TestRunResumeResponses.ownerRequired();
         };
     }
 
@@ -227,9 +226,7 @@ public class WorkflowTestApiController implements WorkflowTestApi {
 
         CompletableFuture<WorkflowTestExecutionDTO> future = workflowExecutions.getIfPresent(key);
 
-        if (future != null && !future.isDone()) {
-            future.cancel(true);
-        } else {
+        if (future == null || !future.cancel(true)) {
             testWorkflowExecutor.stop(Long.parseLong(jobId));
 
             try {

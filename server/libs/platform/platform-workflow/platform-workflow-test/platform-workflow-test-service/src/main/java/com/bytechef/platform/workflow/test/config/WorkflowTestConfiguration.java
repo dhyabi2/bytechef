@@ -145,8 +145,8 @@ public class WorkflowTestConfiguration {
         TaskDispatcherDefinitionService taskDispatcherDefinitionService,
         @Qualifier("syncWorkerExecutor") TaskExecutor syncWorkerExecutor,
         TaskHandlerRegistry taskHandlerRegistry, TestJobRegistry testJobRegistry,
-        TransientTestWorkflows transientTestWorkflows, WorkflowNodeOutputFacade workflowNodeOutputFacade,
-        WorkflowService workflowService,
+        @Qualifier("testRunExecutor") TaskExecutor testRunExecutor, TransientTestWorkflows transientTestWorkflows,
+        WorkflowNodeOutputFacade workflowNodeOutputFacade, WorkflowService workflowService,
         WorkflowTestConfigurationService workflowTestConfigurationService) {
 
         ContextService contextService = executionServiceFactory.createContextService(new InMemoryContextRepository());
@@ -188,7 +188,7 @@ public class WorkflowTestConfiguration {
                 testWorkflowService),
             taskDispatcherDefinitionService, taskExecutionService, taskFileStorage, testJobRegistry,
             testWorkflowService, workflowNodeOutputFacade, workflowTestConfigurationService, taskStateFacade,
-            transientTestWorkflows);
+            testRunExecutor, transientTestWorkflows);
     }
 
     private static ApplicationEventPublisher createEventPublisher(MessageBroker messageBroker) {

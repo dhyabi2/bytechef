@@ -28,6 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -75,6 +76,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -249,6 +251,12 @@ class AiAgentTestApiControllerIntTest {
         assertThat(capturedOutput.getAll())
             .doesNotContain("Failed to send SSE 'stream' event")
             .doesNotContain("Failed to send SSE 'tool_execution' event");
+    }
+
+    @Test
+    void testUndeliveredResultWithTheTextAbortedIsLoggedAsAWarning(CapturedOutput capturedOutput) throws Exception {
+        assertUndeliveredEventIsLogged(
+            capturedOutput, "result", createResultEvent(Job.Status.COMPLETED, "Aborted"));
     }
 
     @Test
@@ -451,12 +459,16 @@ class AiAgentTestApiControllerIntTest {
 
     @Test
     void testResumeAnswersGone() throws Exception {
-        testResumeRefused(TestRunResumeOutcome.GONE, 410);
+        testResumeRefused(TestRunResumeOutcome.GONE, 410, content().string(""));
     }
 
     @Test
-    void testResumeAnswersForbidden() throws Exception {
-        testResumeRefused(TestRunResumeOutcome.FORBIDDEN, 403);
+    void testResumeNamesTheOwnershipRefusal() throws Exception {
+        testResumeRefused(
+            TestRunResumeOutcome.FORBIDDEN, 403, content().contentType(MediaType.APPLICATION_PROBLEM_JSON),
+            jsonPath("$.errorCode").value("TEST_RUN_OWNER_REQUIRED"),
+            jsonPath("$.title").value("Test run owner required"),
+            jsonPath("$.detail").value("Only the person who started this test run can answer it."));
     }
 
     @Test
@@ -601,7 +613,8 @@ class AiAgentTestApiControllerIntTest {
         testStream.send(payload);
     }
 
-    private void testResumeRefused(TestRunResumeOutcome testRunResumeOutcome, int status) throws Exception {
+    private void testResumeRefused(
+        TestRunResumeOutcome testRunResumeOutcome, int status, ResultMatcher... resultMatchers) throws Exception {
         TestStream winningStream = resumeRun();
 
         doReturn(testRunResumeOutcome).when(testWorkflowExecutor)
@@ -609,7 +622,7 @@ class AiAgentTestApiControllerIntTest {
 
         performResume(TEST_ID)
             .andExpect(status().is(status))
-            .andExpect(content().string(""));
+            .andExpectAll(resultMatchers);
 
         performStop(TEST_ID);
 

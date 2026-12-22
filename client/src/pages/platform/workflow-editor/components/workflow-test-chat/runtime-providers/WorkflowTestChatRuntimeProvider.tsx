@@ -102,15 +102,22 @@ export function WorkflowTestChatRuntimeProvider({
         answerQuestion,
         eventHandlers,
         isTestRunActive,
+        onConnectionLost,
         onRequestAbort,
         onRequestError,
         onRequestSuccess,
+        onRunEnded,
+        onRunStarted,
         reset,
+        resetPausedRun,
         resolveApproval,
+        startRun,
     } = useTestRunInteractions({
+        closeStream: () => closeStream(),
         onPaused: () => {
             awaitingStreamEventRef.current = false;
 
+            persistJobId(null);
             setIsRunning(false);
             setWorkflowIsRunning(false);
         },
@@ -126,11 +133,17 @@ export function WorkflowTestChatRuntimeProvider({
         setStreamRequest: (request) => setStreamRequest(request),
     });
 
-    const {error: streamError, setStreamRequest} = useWorkflowTestStream({
+    const {
+        close: closeStream,
+        error: streamError,
+        persistJobId,
+        setStreamRequest,
+    } = useWorkflowTestStream({
         eventHandlers,
         onError: (errorMessage) => {
             awaitingStreamEventRef.current = false;
 
+            onRunEnded();
             showErrorMessage(errorMessage || 'An unexpected error occurred');
             setIsRunning(false);
         },
@@ -140,13 +153,19 @@ export function WorkflowTestChatRuntimeProvider({
         onResult: (workflowTestExecution) => {
             awaitingStreamEventRef.current = false;
 
+            onRunEnded();
+
             if (workflowTestExecution.job?.status === JobStatusEnum.Failed) {
                 showErrorMessage(getFailedRunMessage(workflowTestExecution));
             }
 
             setIsRunning(false);
         },
+        onRunDropped: reset,
+        onStart: (jobId) => onRunStarted({jobId}),
         onStreamEnd: () => {
+            onConnectionLost();
+
             if (
                 awaitingStreamEventRef.current &&
                 !hasLastAssistantMessageText(useWorkflowTestChatStore.getState().messages)
@@ -207,7 +226,7 @@ export function WorkflowTestChatRuntimeProvider({
 
             awaitingStreamEventRef.current = true;
 
-            setStreamRequest(request);
+            startRun(request);
         } catch (error) {
             console.error('Failed to build test workflow stream request:', error);
 
@@ -245,6 +264,12 @@ export function WorkflowTestChatRuntimeProvider({
     useImperativeHandle(ref, () => ({reset}), [reset]);
 
     useEffect(() => reset, [reset]);
+
+    useEffect(() => {
+        window.addEventListener('pagehide', resetPausedRun);
+
+        return () => window.removeEventListener('pagehide', resetPausedRun);
+    }, [resetPausedRun]);
 
     useEffect(() => {
         if (streamError) {

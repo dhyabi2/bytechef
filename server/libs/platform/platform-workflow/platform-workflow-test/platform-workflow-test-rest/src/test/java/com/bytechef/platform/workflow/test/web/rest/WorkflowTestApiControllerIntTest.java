@@ -38,6 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -75,6 +76,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -91,6 +93,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
@@ -908,12 +911,16 @@ class WorkflowTestApiControllerIntTest {
 
     @Test
     void testResumeAnswersGone() throws Exception {
-        testResumeRefused(1002L, TestRunResumeOutcome.GONE, 410);
+        testResumeRefused(1002L, TestRunResumeOutcome.GONE, 410, content().string(""));
     }
 
     @Test
-    void testResumeAnswersForbidden() throws Exception {
-        testResumeRefused(1003L, TestRunResumeOutcome.FORBIDDEN, 403);
+    void testResumeNamesTheOwnershipRefusal() throws Exception {
+        testResumeRefused(
+            1003L, TestRunResumeOutcome.FORBIDDEN, 403, content().contentType(MediaType.APPLICATION_PROBLEM_JSON),
+            jsonPath("$.errorCode").value("TEST_RUN_OWNER_REQUIRED"),
+            jsonPath("$.title").value("Test run owner required"),
+            jsonPath("$.detail").value("Only the person who started this test run can answer it."));
     }
 
     @Test
@@ -1060,6 +1067,44 @@ class WorkflowTestApiControllerIntTest {
     }
 
     @Test
+    void testStopOfARunThatEndsDuringTheCancelReachesTheExecutor() throws Exception {
+        long jobId = 1012L;
+
+        TestStream testStream = startRun(jobId, new CompletableFuture<>() {
+
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                complete(null);
+
+                return super.cancel(mayInterruptIfRunning);
+            }
+        });
+
+        performStop(jobId);
+
+        verify(testWorkflowExecutor).stop(jobId);
+        assertThat(testStream.future()).isNotCancelled();
+        assertNoStreamRegistered(jobId);
+    }
+
+    @Test
+    void testStopOfARunningRunSendsOneError() throws Exception {
+        long jobId = 1013L;
+
+        TestStream testStream = startRun(jobId);
+        CompletableFuture<WorkflowTestExecutionDTO> future = testStream.future();
+        SseStreamBridge sseStreamBridge = testStream.sseStreamBridge();
+
+        future.whenComplete(
+            (result, throwable) -> sseStreamBridge.onEvent(Map.of("event", "error", "payload", "Aborted")));
+
+        performStop(jobId);
+
+        assertThat(StringUtils.countMatches(getBody(testStream.mvcResult()), "event:error")).isEqualTo(1);
+        verify(testWorkflowExecutor, never()).stop(jobId);
+    }
+
+    @Test
     void testLosingResumeLeavesTheWinningStreamRegistered() throws Exception {
         long jobId = 1009L;
 
@@ -1114,7 +1159,8 @@ class WorkflowTestApiControllerIntTest {
         resumeStream.complete();
     }
 
-    private void testResumeRefused(long jobId, TestRunResumeOutcome testRunResumeOutcome, int status)
+    private void testResumeRefused(
+        long jobId, TestRunResumeOutcome testRunResumeOutcome, int status, ResultMatcher... resultMatchers)
         throws Exception {
 
         TestStream firstStream = startRun(jobId);
@@ -1124,7 +1170,7 @@ class WorkflowTestApiControllerIntTest {
 
         performResume(jobId)
             .andExpect(status().is(status))
-            .andExpect(content().string(""));
+            .andExpectAll(resultMatchers);
 
         assertOnlyFirstStreamRegistered(firstStream);
     }
@@ -1239,9 +1285,12 @@ class WorkflowTestApiControllerIntTest {
     }
 
     private TestStream startRun(long jobId) throws Exception {
+        return startRun(jobId, new CompletableFuture<>());
+    }
+
+    private TestStream startRun(long jobId, CompletableFuture<WorkflowTestExecutionDTO> future) throws Exception {
         String key = TenantCacheKeyUtils.getKey(jobId);
         String workflowId = "wf-" + jobId;
-        CompletableFuture<WorkflowTestExecutionDTO> future = new CompletableFuture<>();
         AtomicReference<SseStreamBridge> sseStreamBridgeReference = new AtomicReference<>();
 
         doAnswer(invocation -> {

@@ -6,7 +6,11 @@ import {act, renderHook} from '@testing-library/react';
 import {toast} from 'sonner';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
-import {UseTestRunInteractionsPropsI, useTestRunInteractions} from '../useTestRunInteractions';
+import {
+    UseTestRunInteractionsPropsI,
+    UseTestRunInteractionsResultI,
+    useTestRunInteractions,
+} from '../useTestRunInteractions';
 
 const hoisted = vi.hoisted(() => ({
     stopWorkflowTest: vi.fn(),
@@ -55,14 +59,16 @@ const EMPTY_ASSISTANT_MESSAGE: ThreadMessageLike = {content: '', role: 'assistan
 
 let messages: ThreadMessageLike[];
 
+const closeStream = vi.fn();
 const onPaused = vi.fn();
 const onResumed = vi.fn();
 const setStreamRequest = vi.fn();
-const stopPausedRun = vi.fn();
+const stopRun = vi.fn();
 
 const renderInteractions = (props: Partial<UseTestRunInteractionsPropsI> = {}) =>
     renderHook((overrides: Partial<UseTestRunInteractionsPropsI>) =>
         useTestRunInteractions({
+            closeStream,
             onPaused,
             onResumed,
             placeAssistantContent: (content) => {
@@ -75,7 +81,7 @@ const renderInteractions = (props: Partial<UseTestRunInteractionsPropsI> = {}) =
                 messages = [...messages, message];
             },
             setStreamRequest,
-            stopPausedRun,
+            stopRun,
             ...props,
             ...overrides,
         })
@@ -93,7 +99,7 @@ describe('useTestRunInteractions', () => {
     beforeEach(() => {
         messages = [{content: 'Hi', role: 'user'}, EMPTY_ASSISTANT_MESSAGE];
 
-        stopPausedRun.mockResolvedValue(undefined);
+        stopRun.mockResolvedValue(undefined);
         hoisted.stopWorkflowTest.mockResolvedValue(undefined);
 
         document.cookie = 'XSRF-TOKEN=secret-token';
@@ -299,12 +305,14 @@ describe('useTestRunInteractions', () => {
         });
 
         it.each([
-            [410, 'This test run expired. Send the message again.'],
-            [403, 'Only the person who started this test run can answer it.'],
-            [400, 'Failed to submit your decision (HTTP 400). Please try again.'],
-            [500, 'Failed to submit your decision (HTTP 500). Please try again.'],
-            [null, 'Failed to submit your decision. Please try again.'],
-        ])('consumes a failed resume request with status %s', async (status, errorMessage) => {
+            [410, undefined, 'This test run expired. Send the message again.'],
+            [403, 'TEST_RUN_OWNER_REQUIRED', 'Only the person who started this test run can answer it.'],
+            [403, 'ACCESS_DENIED', 'Failed to submit your decision (HTTP 403). Please try again.'],
+            [403, undefined, 'Failed to submit your decision (HTTP 403). Please try again.'],
+            [400, undefined, 'Failed to submit your decision (HTTP 400). Please try again.'],
+            [500, undefined, 'Failed to submit your decision (HTTP 500). Please try again.'],
+            [null, undefined, 'Failed to submit your decision. Please try again.'],
+        ])('consumes a failed resume request with status %s and code %s', async (status, errorCode, errorMessage) => {
             const {result} = renderInteractions();
 
             act(() => result.current.eventHandlers.approval_request(APPROVAL_EVENT));
@@ -320,7 +328,7 @@ describe('useTestRunInteractions', () => {
             let consumed: boolean | undefined;
 
             act(() => {
-                consumed = result.current.onRequestError(status);
+                consumed = result.current.onRequestError(status, errorCode);
             });
 
             await rejection;
@@ -516,7 +524,7 @@ describe('useTestRunInteractions', () => {
 
             act(() => result.current.reset());
 
-            expect(stopPausedRun).not.toHaveBeenCalled();
+            expect(stopRun).not.toHaveBeenCalled();
         });
 
         it('does not mention an answer link when the answer is refused', () => {
@@ -528,6 +536,20 @@ describe('useTestRunInteractions', () => {
 
             expect(messages[2].content).toBe('Failed to submit your answer (HTTP 400).');
             expect(result.current.answerQuestion('Blue')).toBe(false);
+        });
+
+        it.each([
+            ['TEST_RUN_OWNER_REQUIRED', 'Only the person who started this test run can answer it.', false],
+            [undefined, 'Failed to submit your answer (HTTP 403). Please send it again.', true],
+        ])('shows why an answer was refused with status 403 and code %s', (errorCode, errorMessage, retryable) => {
+            const {result} = renderInteractions();
+
+            act(() => result.current.eventHandlers.ask_user_question(QUESTION_EVENT));
+            act(() => void result.current.answerQuestion('Blue'));
+            act(() => void result.current.onRequestError(403, errorCode));
+
+            expect(messages[2].content).toBe(errorMessage);
+            expect(result.current.isQuestionPending()).toBe(retryable);
         });
 
         it('says whether a question waits for an answer', () => {
@@ -583,7 +605,7 @@ describe('useTestRunInteractions', () => {
             act(() => result.current.eventHandlers.suspended({jobId: JOB_ID}));
             act(() => result.current.reset());
 
-            expect(stopPausedRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
+            expect(stopRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
         });
 
         it('calls the callback of the latest render from a handler of an earlier one', () => {
@@ -609,12 +631,12 @@ describe('useTestRunInteractions', () => {
             act(() => result.current.eventHandlers.approval_request(APPROVAL_EVENT));
             act(() => result.current.reset());
 
-            expect(stopPausedRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
+            expect(stopRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
             expect(result.current.isTestRunActive('resume-1')).toBe(false);
 
             act(() => result.current.reset());
 
-            expect(stopPausedRun).toHaveBeenCalledTimes(1);
+            expect(stopRun).toHaveBeenCalledTimes(1);
         });
 
         it('clears the pending question', () => {
@@ -623,7 +645,7 @@ describe('useTestRunInteractions', () => {
             act(() => result.current.eventHandlers.ask_user_question(QUESTION_EVENT));
             act(() => result.current.reset());
 
-            expect(stopPausedRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
+            expect(stopRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
             expect(result.current.answerQuestion('Blue')).toBe(false);
             expect(setStreamRequest).not.toHaveBeenCalled();
         });
@@ -648,36 +670,53 @@ describe('useTestRunInteractions', () => {
             expect(messages).toHaveLength(2);
             expect(onPaused).toHaveBeenCalledTimes(1);
             expect(setStreamRequest).toHaveBeenLastCalledWith(null);
-            expect(stopPausedRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
+            expect(stopRun).toHaveBeenCalledExactlyOnceWith(JOB_ID);
             expect(result.current.onRequestError(500)).toBe(false);
         });
 
-        it('stops nothing when no run is paused', () => {
+        it('stops nothing before a run started', () => {
             const {result} = renderInteractions();
 
             act(() => result.current.reset());
 
+            expect(closeStream).not.toHaveBeenCalled();
+            expect(onPaused).not.toHaveBeenCalled();
+            expect(stopRun).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['stops the run that continues after a decision', false],
+            ['stops nothing when the run that continued after a decision ended', true],
+        ])('%s', (_, runEnded) => {
+            const {result} = renderInteractions();
+
             act(() => result.current.eventHandlers.approval_request(APPROVAL_EVENT));
             act(() => void result.current.resolveApproval('resume-1', {approved: true}));
             act(() => result.current.onRequestSuccess());
+
+            if (runEnded) {
+                act(() => result.current.onRunEnded());
+            }
+
+            act(() => result.current.reset());
             act(() => result.current.reset());
 
-            expect(stopPausedRun).not.toHaveBeenCalled();
+            expect(stopRun.mock.calls).toEqual(runEnded ? [] : [[JOB_ID]]);
         });
 
         it('stops the run through the workflow test API by default', () => {
-            const {result} = renderInteractions({stopPausedRun: undefined});
+            const {result} = renderInteractions({stopRun: undefined});
 
             act(() => result.current.eventHandlers.approval_request(APPROVAL_EVENT));
             act(() => result.current.reset());
 
-            expect(hoisted.stopWorkflowTest).toHaveBeenCalledExactlyOnceWith({jobId: JOB_ID});
+            expect(hoisted.stopWorkflowTest).toHaveBeenCalledExactlyOnceWith({jobId: JOB_ID}, {keepalive: true});
         });
 
         it('keeps a failed stop request away from the caller', async () => {
             const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-            stopPausedRun.mockRejectedValue(new TypeError('Failed to fetch'));
+            stopRun.mockRejectedValue(new TypeError('Failed to fetch'));
 
             const {result} = renderInteractions();
 
@@ -692,10 +731,10 @@ describe('useTestRunInteractions', () => {
             expect(result.current.isTestRunActive('resume-1')).toBe(false);
         });
 
-        it('leaves the toast of a refused stop request to the fetch interceptor', async () => {
+        it('says that a refused stop request failed', async () => {
             const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-            stopPausedRun.mockRejectedValue(new ResponseError(new Response(null, {status: 500})));
+            stopRun.mockRejectedValue(new ResponseError(new Response(null, {status: 500})));
 
             const {result} = renderInteractions();
 
@@ -704,7 +743,72 @@ describe('useTestRunInteractions', () => {
             await act(async () => result.current.reset());
 
             expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
-            expect(toast.error).not.toHaveBeenCalled();
+            expect(toast.error).toHaveBeenCalledOnce();
+        });
+
+        describe('after a stop request failed', () => {
+            beforeEach(() => {
+                vi.spyOn(console, 'error').mockImplementation(() => {});
+
+                stopRun.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+            });
+
+            it.each([
+                [
+                    'a paused run',
+                    (interactions: UseTestRunInteractionsResultI) => {
+                        interactions.eventHandlers.approval_request(APPROVAL_EVENT);
+                    },
+                ],
+                [
+                    'a working run',
+                    (interactions: UseTestRunInteractionsResultI) => {
+                        interactions.onRunStarted({jobId: JOB_ID});
+                    },
+                ],
+            ])('stops %s again with the next reset, until the stop succeeds', async (_, startRun) => {
+                const {result} = renderInteractions();
+
+                act(() => startRun(result.current));
+
+                await act(async () => result.current.reset());
+
+                expect(stopRun.mock.calls).toEqual([[JOB_ID]]);
+
+                await act(async () => result.current.reset());
+                await act(async () => result.current.reset());
+
+                expect(stopRun.mock.calls).toEqual([[JOB_ID], [JOB_ID]]);
+            });
+
+            it('stops a run that started after its chat was reset again with the next reset', async () => {
+                const {result} = renderInteractions();
+
+                act(() => result.current.startRun({url: '/run'}));
+
+                const {onAbandonedStart} = setStreamRequest.mock.lastCall![0];
+
+                act(() => result.current.reset());
+
+                await act(async () => onAbandonedStart({jobId: JOB_ID}));
+                await act(async () => result.current.reset());
+
+                expect(stopRun.mock.calls).toEqual([[JOB_ID], [JOB_ID]]);
+            });
+
+            it('stops the failed run and the next one', async () => {
+                const {result} = renderInteractions();
+
+                act(() => result.current.onRunStarted({jobId: JOB_ID}));
+
+                await act(async () => result.current.reset());
+
+                act(() => result.current.onRunStarted({jobId: 'job-2'}));
+
+                await act(async () => result.current.reset());
+
+                expect(stopRun.mock.calls).toEqual([[JOB_ID], [JOB_ID], ['job-2']]);
+            });
         });
     });
 });
