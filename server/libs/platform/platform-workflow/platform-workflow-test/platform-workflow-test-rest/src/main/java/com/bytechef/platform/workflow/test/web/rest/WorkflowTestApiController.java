@@ -220,6 +220,8 @@ public class WorkflowTestApiController implements WorkflowTestApi {
                 .build();
         }
 
+        testWorkflowExecutor.attach(Long.parseLong(jobId));
+
         final String key = getStreamKey(TenantCacheKeyUtils.getKey(jobId));
 
         CompletableFuture<WorkflowTestExecutionDTO> future = workflowExecutions.getIfPresent(key);
