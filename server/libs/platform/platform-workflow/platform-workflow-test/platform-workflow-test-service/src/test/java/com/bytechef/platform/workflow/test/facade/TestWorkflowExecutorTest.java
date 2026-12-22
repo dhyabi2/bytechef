@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -539,6 +540,25 @@ class TestWorkflowExecutorTest {
             (key, future) -> {}, key -> {});
 
         verify(testJobRegistry).register(JOB_ID, WORKFLOW_ID, ENVIRONMENT_ID);
+
+        assertRunIsCleanedUp(transientWorkflowId);
+    }
+
+    @Test
+    void testRunIsRegisteredBeforeItsStartEventIsSent() {
+        String transientWorkflowId = mockStartedTransientRun();
+        List<String> steps = new CopyOnWriteArrayList<>();
+
+        doAnswer(invocation -> steps.add("registered"))
+            .when(testJobRegistry)
+            .register(JOB_ID, WORKFLOW_ID, ENVIRONMENT_ID);
+
+        testWorkflowExecutor.executeTransientAsync(
+            transientWorkflowId, Map.of(), WORKFLOW_ID, ENVIRONMENT_ID, key -> {},
+            key -> payload -> steps.add(String.valueOf(((Map<?, ?>) payload).get("event"))), (key, future) -> {},
+            key -> {});
+
+        assertThat(steps).startsWith("registered", "start");
 
         assertRunIsCleanedUp(transientWorkflowId);
     }
