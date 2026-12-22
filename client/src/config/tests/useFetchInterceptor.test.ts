@@ -179,6 +179,23 @@ describe('useFetchInterceptor', () => {
             expect(hoisted.navigate).toHaveBeenCalledWith('/login');
         });
 
+        it.each([401, 429])('leaves a %i from two-factor verification to the verification page', async (status) => {
+            renderHook(() => useFetchInterceptor());
+
+            const response = createMockResponse({status, url: 'http://localhost/api/mfa/verify'});
+
+            const result = hoisted.registeredHandlers!.response(response);
+
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+
+            expect(result).toBe(response);
+            expect(hoisted.clearAuthentication).not.toHaveBeenCalled();
+            expect(hoisted.navigate).not.toHaveBeenCalled();
+            expect(hoisted.toastError).not.toHaveBeenCalled();
+        });
+
         it('does not clear auth or navigate on a 403 for a csrf-protected url', () => {
             renderHook(() => useFetchInterceptor());
 

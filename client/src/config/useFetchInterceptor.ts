@@ -47,6 +47,13 @@ function handlesErrorInline(url: string): boolean {
     );
 }
 
+/*
+ * A wrong or locked two-factor code keeps the pending sign-in, and the verification page reports it itself.
+ */
+function isMfaVerificationRefusal(url: string, status: number): boolean {
+    return url.endsWith('/api/mfa/verify') && (status === 401 || status === 429);
+}
+
 async function isAiHubAuthorizationRefusal(url: string, response: Response): Promise<boolean> {
     if (!AI_HUB_CHAT_URL_PATTERN.test(url)) {
         return false;
@@ -183,6 +190,10 @@ export default function useFetchInterceptor() {
             /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
             response: function (response: any) {
                 const {clearAuthentication, clearCurrentWorkspaceId, navigate} = callbacksRef.current;
+
+                if (isMfaVerificationRefusal(response.url, response.status)) {
+                    return response;
+                }
 
                 if (response.status === 401) {
                     clearAuthentication();

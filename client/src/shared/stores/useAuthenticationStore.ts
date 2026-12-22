@@ -255,7 +255,7 @@ export const authenticationStore = createStore<AuthenticationI>()(
                             invalidateAccountRequest();
 
                             setAuthenticationState({
-                                loginError: true,
+                                loginError: response.status !== 401 && response.status !== 429,
                                 mfaLocked: response.status === 429,
                             });
 

@@ -429,6 +429,7 @@ describe('authenticationStore', () => {
 
             await authenticationStore.getState().verifyMfa('123456');
 
+            expect(authenticationStore.getState().loginError).toBe(false);
             expect(authenticationStore.getState().mfaLocked).toBe(true);
             expect(authenticationStore.getState().mfaRequired).toBe(true);
 
@@ -459,7 +460,7 @@ describe('authenticationStore', () => {
             expect(authenticationStore.getState().authenticated).toBe(true);
         });
 
-        it('flags a login error when the code is rejected', async () => {
+        it('keeps the verification step without a login error when the code is rejected', async () => {
             authenticationStore.setState({mfaRequired: true});
 
             stubFetch().mockResolvedValueOnce(emptyResponse(401));
@@ -467,8 +468,18 @@ describe('authenticationStore', () => {
             const account = await authenticationStore.getState().verifyMfa('000000');
 
             expect(account).toBeUndefined();
-            expect(authenticationStore.getState().loginError).toBe(true);
+            expect(authenticationStore.getState().loginError).toBe(false);
             expect(authenticationStore.getState().mfaRequired).toBe(true);
+        });
+
+        it('flags a login error when verification fails for another reason', async () => {
+            authenticationStore.setState({mfaRequired: true});
+
+            stubFetch().mockResolvedValueOnce(emptyResponse(500));
+
+            await authenticationStore.getState().verifyMfa('123456');
+
+            expect(authenticationStore.getState().loginError).toBe(true);
         });
 
         it('does not let an account request started before a rejected code authenticate the user', async () => {
@@ -492,7 +503,7 @@ describe('authenticationStore', () => {
             const state = authenticationStore.getState();
 
             expect(state.authenticated).toBe(false);
-            expect(state.loginError).toBe(true);
+            expect(state.loginError).toBe(false);
             expect(state.mfaRequired).toBe(true);
         });
 
