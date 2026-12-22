@@ -104,7 +104,7 @@ public class AzureBatchTaskRunnerBackend implements RemoteTaskRunnerBackend {
 
     @Override
     public void validate(TaskRunnerRequest request, RemoteJobContext context) {
-        connectionSettings(context).validate();
+        connectionSettings(context).validateBatch();
 
         AzureBatchRunnerSettings.of(request.languageId(), request.runnerParameters());
         AzureBatchRunnerSettings.completionCheckInterval(request.runnerParameters());
