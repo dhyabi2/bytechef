@@ -25,6 +25,7 @@ import com.bytechef.platform.user.domain.Authority;
 import com.bytechef.platform.user.domain.PersistentToken;
 import com.bytechef.platform.user.domain.User;
 import com.bytechef.platform.user.dto.AdminUserDTO;
+import com.bytechef.platform.user.event.UserDeletingEvent;
 import com.bytechef.platform.user.exception.EmailAlreadyUsedException;
 import com.bytechef.platform.user.exception.InvalidEmailException;
 import com.bytechef.platform.user.exception.InvalidPasswordException;
@@ -53,6 +54,7 @@ import org.apache.commons.validator.routines.EmailValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.CacheManager;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -71,6 +73,7 @@ public class UserServiceImpl implements UserService {
     private static final EmailValidator EMAIL_VALIDATOR = EmailValidator.getInstance();
     private static final int NOT_ACTIVATED_USER_RETENTION_DAYS = 3;
 
+    private final ApplicationEventPublisher applicationEventPublisher;
     private final AuthorityRepository authorityRepository;
     private final CacheManager cacheManager;
     private final PasswordEncoder passwordEncoder;
@@ -81,9 +84,11 @@ public class UserServiceImpl implements UserService {
 
     @SuppressFBWarnings("EI")
     public UserServiceImpl(
-        AuthorityRepository authorityRepository, CacheManager cacheManager, PasswordEncoder passwordEncoder,
-        PersistentTokenRepository persistentTokenRepository, UserRepository userRepository) {
+        ApplicationEventPublisher applicationEventPublisher, AuthorityRepository authorityRepository,
+        CacheManager cacheManager, PasswordEncoder passwordEncoder, PersistentTokenRepository persistentTokenRepository,
+        UserRepository userRepository) {
 
+        this.applicationEventPublisher = applicationEventPublisher;
         this.authorityRepository = authorityRepository;
         this.cacheManager = cacheManager;
         this.passwordEncoder = passwordEncoder;
@@ -266,9 +271,7 @@ public class UserServiceImpl implements UserService {
     public void delete(String login) {
         userRepository.findByLogin(login)
             .ifPresent(user -> {
-                userRepository.delete(user);
-
-                this.clearUserCaches(user);
+                deleteUser(user);
 
                 log.debug("Deleted User: {}", user);
             });
@@ -709,9 +712,7 @@ public class UserServiceImpl implements UserService {
             .forEach(user -> {
                 log.debug("Deleting not activated user {}", user.getLogin());
 
-                userRepository.delete(user);
-
-                this.clearUserCaches(user);
+                deleteUser(user);
             });
     }
 
@@ -725,14 +726,24 @@ public class UserServiceImpl implements UserService {
         }
     }
 
+    private void deleteUser(User user) {
+        long userId = user.getId();
+
+        applicationEventPublisher.publishEvent(new UserDeletingEvent(userId));
+
+        persistentTokenRepository.deleteAll(persistentTokenRepository.findAllByUserId(userId));
+
+        userRepository.delete(user);
+
+        this.clearUserCaches(user);
+    }
+
     private boolean removePendingRegistration(User existingUser) {
         if (existingUser.isActivated() || existingUser.getActivationKey() == null || existingUser.isInvited()) {
             return false;
         }
 
-        userRepository.delete(existingUser);
-
-        this.clearUserCaches(existingUser);
+        deleteUser(existingUser);
 
         return true;
     }
