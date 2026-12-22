@@ -178,6 +178,17 @@ public class ConfigurationApplicationIntTest {
     }
 
     @Test
+    void testCopilotIsServed() {
+        assertThat(applicationContext.containsBean("copilotApiController")).isTrue();
+        assertThat(applicationContext.containsBean("connectedUserCopilotApiController")).isTrue();
+        assertThat(applicationContext.containsBean("propertyCopilotGraphQlController")).isTrue();
+        assertThat(applicationContext.containsBean("workflowDescriptionCopilotGraphQlController")).isTrue();
+        assertThat(applicationContext.containsBean("automationProjectCopilotWorkflowAccessAuthorizer")).isTrue();
+        assertThat(applicationContext.containsBean("integrationCopilotWorkflowAccessAuthorizer")).isTrue();
+        assertThat(applicationContext.containsBean("projectCopilotWorkflowAccessAuthorizer")).isTrue();
+    }
+
+    @Test
     void testAuditEventsQueryIsServed() {
         assertThat(applicationContext.containsBean("auditEventGraphQlController")).isTrue();
     }

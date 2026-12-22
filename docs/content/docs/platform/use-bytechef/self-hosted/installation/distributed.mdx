@@ -21,7 +21,7 @@ to start them with the shipped Docker Compose file.
 | Service | App | Role |
 |---|---|---|
 | API gateway | `api-gateway-app` | The only app the browser talks to. Serves the web client, owns users, login, and the user GraphQL schema, keeps the login session in Redis, and routes `/api/**`, `/graphql`, and `/webhooks/**` to the apps behind it. |
-| Configuration | `configuration-app` | Projects, workflows, deployments, platform and embedded configuration, API keys, and connected users. |
+| Configuration | `configuration-app` | Projects, workflows, deployments, platform and embedded configuration, API keys, and connected users. Also hosts the Copilot. |
 | Connection | `connection-app` | Connections (credentials to external services). |
 | Execution | `execution-app` | Jobs, task executions, trigger executions, and the workflow-execution APIs. The only app that owns job state. |
 | Coordinator | `coordinator-app` | The workflow engine's control plane: starts jobs, runs task dispatchers (condition, loop, fork/join, each, map, parallel, subflow, approval), and puts task executions on the message broker. Loads **no** components. |
