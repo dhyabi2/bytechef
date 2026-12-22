@@ -432,13 +432,28 @@ class ProcessTaskRunnerTest {
     @Test
     void testValidateRejectsALanguageTheBootstrapCannotExecute() {
         TaskRunnerRequest request = new TaskRunnerRequest(
-            "ruby", "puts 1", List.of(), Map.of(), Map.of(), Map.of(), List.of(),
-            ParametersFactory.create(Map.of()), ParametersFactory.create(Map.of("interpreter", "ruby")),
+            "cobol", "DISPLAY 1", List.of(), Map.of(), Map.of(), Map.of(), List.of(),
+            ParametersFactory.create(Map.of()), ParametersFactory.create(Map.of("interpreter", "cobc")),
             Duration.ofSeconds(5), Map.of(), mock(ActionContext.class));
 
         assertThatThrownBy(() -> processTaskRunner.validate(request))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("ruby");
+            .hasMessageContaining("cobol");
+    }
+
+    @Test
+    void testAnInterpreterOverrideKeepsTheArgumentsOfTheLanguage() {
+        assumeTrue(isExecutable("/bin/echo"));
+
+        TaskRunnerRequest request = new TaskRunnerRequest(
+            "go", "package main", List.of(), Map.of(), Map.of(), Map.of(), List.of(),
+            ParametersFactory.create(Map.of()), ParametersFactory.create(Map.of("interpreter", "/bin/echo")),
+            Duration.ofSeconds(30), Map.of(), mock(ActionContext.class));
+
+        TaskRunnerResult result = processTaskRunner.run(request);
+
+        assertThat(result.stdout()).startsWith("run ")
+            .contains("script.go");
     }
 
     @Test
