@@ -19,6 +19,7 @@ package com.bytechef.automation.task.facade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -58,11 +59,14 @@ import com.bytechef.platform.ai.constant.ToolSuspendConstants;
 import com.bytechef.platform.component.constant.MetadataConstants;
 import com.bytechef.platform.configuration.domain.Environment;
 import com.bytechef.platform.constant.PlatformType;
+import com.bytechef.platform.user.domain.User;
+import com.bytechef.platform.user.service.UserService;
 import com.bytechef.platform.workflow.execution.JobResumeId;
 import com.bytechef.platform.workflow.execution.accessor.JobPrincipalAccessor;
 import com.bytechef.platform.workflow.execution.accessor.JobPrincipalAccessorRegistry;
 import com.bytechef.platform.workflow.execution.facade.JobResumeFacade;
 import com.bytechef.platform.workflow.execution.facade.JobResumeFacade.JobResumeOutcome;
+import com.bytechef.platform.workflow.execution.facade.JobResumeFacade.Responder;
 import com.bytechef.platform.workflow.execution.facade.JobResumeFacadeImpl;
 import com.bytechef.platform.workflow.execution.facade.TaskStateFacade;
 import com.bytechef.platform.workflow.execution.service.PrincipalJobService;
@@ -76,6 +80,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -129,6 +134,7 @@ class ApprovalTaskFacadeIntTest {
     private final JobPrincipalAccessor embeddedJobPrincipalAccessor = mock(JobPrincipalAccessor.class);
     private final JobResumeFacade jobResumeFacade = mock(JobResumeFacade.class);
     private final ProjectDeploymentService projectDeploymentService = mock(ProjectDeploymentService.class);
+    private final UserService userService = mock(UserService.class);
     private final WorkflowService workflowService = mock(WorkflowService.class);
 
     private ApprovalTaskFacade approvalTaskFacade;
@@ -141,6 +147,8 @@ class ApprovalTaskFacadeIntTest {
         jdbcTemplate.update("DELETE FROM job");
 
         when(embeddedJobPrincipalAccessor.getType()).thenReturn(PlatformType.EMBEDDED);
+        when(userService.fetchUserByLogin(anyString())).thenAnswer(
+            invocation -> Optional.of(createUser(invocation.getArgument(0), true)));
 
         approvalTaskFacade = new ApprovalTaskFacadeImpl(
             new ApprovalTaskRuleApprovalResolver(
@@ -148,7 +156,7 @@ class ApprovalTaskFacadeIntTest {
             approvalTaskService, approvalTokens,
             new JobPrincipalAccessorRegistry(List.of(embeddedJobPrincipalAccessor)),
             jobResumeFacade, jobService, principalJobService, projectDeploymentService, PUBLIC_URL,
-            taskExecutionService, workflowService);
+            taskExecutionService, userService, workflowService);
     }
 
     @Test
@@ -262,16 +270,18 @@ class ApprovalTaskFacadeIntTest {
 
         String jobResumeId = Objects.requireNonNull(approvalTask.getJobResumeId());
 
-        when(jobResumeFacade.resumeJob(anyString(), anyMap(), anyString())).thenReturn(JobResumeOutcome.OK);
+        when(jobResumeFacade.resumeJob(anyString(), anyMap(), any(Responder.class))).thenReturn(JobResumeOutcome.OK);
 
         authenticate("admin@example.com");
 
         approvalTaskFacade.decideApprovalTask(getId(approvalTask), true, "Looks fine");
         approvalTaskFacade.decideApprovalTask(getId(approvalTask), false, " ");
 
+        Responder responder = Responder.byteChef("admin@example.com", "admin@example.com");
+
         verify(jobResumeFacade).resumeJob(
-            jobResumeId, Map.of("approved", true, "comment", "Looks fine"), "admin@example.com");
-        verify(jobResumeFacade).resumeJob(jobResumeId, Map.of("approved", false), "admin@example.com");
+            jobResumeId, Map.of("approved", true, "comment", "Looks fine"), responder);
+        verify(jobResumeFacade).resumeJob(jobResumeId, Map.of("approved", false), responder);
     }
 
     @Test
@@ -285,7 +295,7 @@ class ApprovalTaskFacadeIntTest {
                 continue;
             }
 
-            when(jobResumeFacade.resumeJob(anyString(), anyMap(), anyString())).thenReturn(jobResumeOutcome);
+            when(jobResumeFacade.resumeJob(anyString(), anyMap(), any(Responder.class))).thenReturn(jobResumeOutcome);
 
             assertThatExceptionOfType(ApprovalTaskStatusException.class)
                 .isThrownBy(() -> approvalTaskFacade.decideApprovalTask(getId(approvalTask), true, null));
@@ -312,7 +322,7 @@ class ApprovalTaskFacadeIntTest {
     void testTheUserWhoStartedTheRunCanOnlyRejectARuleApproval() {
         ApprovalTask approvalTask = saveRuleApprovalTask("jane@example.com", null);
 
-        when(jobResumeFacade.resumeJob(anyString(), anyMap(), anyString())).thenReturn(JobResumeOutcome.OK);
+        when(jobResumeFacade.resumeJob(anyString(), anyMap(), any(Responder.class))).thenReturn(JobResumeOutcome.OK);
 
         authenticate("Jane@example.com");
 
@@ -324,7 +334,9 @@ class ApprovalTaskFacadeIntTest {
 
         approvalTaskFacade.decideApprovalTask(getId(approvalTask), false, null);
 
-        verify(jobResumeFacade).resumeJob(anyString(), eq(Map.of("approved", false)), eq("Jane@example.com"));
+        verify(jobResumeFacade).resumeJob(
+            anyString(), eq(Map.of("approved", false)),
+            eq(Responder.byteChef("Jane@example.com", "Jane@example.com")));
     }
 
     @Test
@@ -418,6 +430,28 @@ class ApprovalTaskFacadeIntTest {
     }
 
     @Test
+    void testQuestionTaskIsAnsweredOnTheForm() {
+        long jobId = saveSuspendedJob(false, Instant.now());
+
+        Job job = jobService.getJob(jobId);
+
+        Map<String, Object> metadata = new HashMap<>(job.getMetadata());
+
+        metadata.put(MetadataConstants.QUESTION_RESUME, true);
+
+        job.setMetadata(metadata);
+
+        jobRepository.save(job);
+
+        ApprovalTask approvalTask = approvalTaskFacade.createApprovalTask(
+            approvalTask((String) job.getMetadata(MetadataConstants.JOB_RESUME_ID)));
+
+        authenticate("admin@example.com");
+
+        assertThat(getDecisionRoute(approvalTask)).isEqualTo(ApprovalTaskDecisionRoute.FORM);
+    }
+
+    @Test
     void testATaskOfAnEarlierSuspendLeavesItToTheForm() {
         ApprovalTask approvalTask = saveRuleApprovalTask("jane@example.com", null);
 
@@ -448,6 +482,15 @@ class ApprovalTaskFacadeIntTest {
 
         securityContext.setAuthentication(
             new UsernamePasswordAuthenticationToken(login, "n/a", List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+    }
+
+    private static User createUser(String email, boolean activated) {
+        User user = new User();
+
+        user.setActivated(activated);
+        user.setEmail(email);
+
+        return user;
     }
 
     private static long getId(ApprovalTask approvalTask) {
@@ -633,7 +676,7 @@ class ApprovalTaskFacadeIntTest {
                     taskExecutionService),
                 approvalTaskService, approvalTokens, new JobPrincipalAccessorRegistry(List.of()),
                 resumingJobResumeFacade, jobService, principalJobService, projectDeploymentService, PUBLIC_URL,
-                taskExecutionService, workflowService);
+                taskExecutionService, userService, workflowService);
 
             authenticate("admin@example.com");
         }
@@ -706,7 +749,157 @@ class ApprovalTaskFacadeIntTest {
             verifyNoInteractions(jobFacade);
         }
 
+        @Test
+        void testAdminNotOnTheListCannotDecide() {
+            ApprovalTask approvalTask = saveSignedApprovalTask(
+                Instant.now()
+                    .plus(Duration.ofHours(1)),
+                Map.of(
+                    MetadataConstants.RESPONDENTS,
+                    List.of(Map.of("place", "BYTECHEF", "id", "ana@example.com", "name", "Ana"))));
+
+            for (boolean approved : List.of(true, false)) {
+                assertThatExceptionOfType(ApprovalTaskStatusException.class)
+                    .isThrownBy(
+                        () -> resumingApprovalTaskFacade.decideApprovalTask(getId(approvalTask), approved, null))
+                    .withMessage("You can't answer this. Ask the person who set it up for access.");
+            }
+
+            assertThat(jobService.getStaleJobs(Job.Status.STOPPED, Instant.now())).hasSize(1);
+            assertThat(approvalTaskService.getApprovalTask(getId(approvalTask))
+                .getStatus())
+                    .isEqualTo(ApprovalTask.Status.OPEN);
+
+            verifyNoInteractions(jobFacade);
+        }
+
+        @Test
+        void testAdminOnTheListDecides() {
+            authenticate("admin@localhost.com");
+
+            ApprovalTask approvalTask = saveSignedApprovalTask(
+                Instant.now()
+                    .plus(Duration.ofHours(1)),
+                Map.of(
+                    MetadataConstants.RESPONDENTS,
+                    List.of(Map.of("place", "BYTECHEF", "id", "admin@localhost.com", "name", "Admin"))));
+
+            ApprovalTask decidedApprovalTask = resumingApprovalTaskFacade.decideApprovalTask(
+                getId(approvalTask), true, null);
+
+            assertThat(decidedApprovalTask.getStatus()).isEqualTo(ApprovalTask.Status.COMPLETED);
+
+            verify(jobFacade).resumeClaimedJob(
+                anyLong(), anyLong(), eq(Map.of("approved", true, "approvedBy", "admin@localhost.com")));
+        }
+
+        @Test
+        void testTheListIsComparedWithTheEmailOfTheAccount() {
+            authenticate("ana");
+
+            when(userService.fetchUserByLogin("ana")).thenReturn(Optional.of(createUser("Ana@example.com", true)));
+
+            ApprovalTask loginApprovalTask = saveListedApprovalTask("ana");
+
+            assertNotAllowed(loginApprovalTask);
+
+            ApprovalTask emailApprovalTask = saveListedApprovalTask("ana@example.com");
+
+            ApprovalTask decidedApprovalTask = resumingApprovalTaskFacade.decideApprovalTask(
+                getId(emailApprovalTask), true, null);
+
+            assertThat(decidedApprovalTask.getStatus()).isEqualTo(ApprovalTask.Status.COMPLETED);
+
+            verify(jobFacade).resumeClaimedJob(
+                anyLong(), anyLong(), eq(Map.of("approved", true, "approvedBy", "ana")));
+        }
+
+        @Test
+        void testAnAccountThatCannotBeUsedIsNotOnTheList() {
+            ApprovalTask approvalTask = saveListedApprovalTask("admin@example.com");
+
+            when(userService.fetchUserByLogin("admin@example.com")).thenReturn(
+                Optional.of(createUser("admin@example.com", false)));
+
+            assertNotAllowed(approvalTask);
+
+            when(userService.fetchUserByLogin("admin@example.com")).thenReturn(Optional.empty());
+
+            assertNotAllowed(approvalTask);
+
+            when(userService.fetchUserByLogin("admin@example.com")).thenThrow(new UnsupportedOperationException());
+
+            assertNotAllowed(approvalTask);
+        }
+
+        @Test
+        void testAnApprovalWithoutAListDoesNotNeedTheEmailOfTheAccount() {
+            List<Runnable> accountStubs = List.of(
+                () -> when(userService.fetchUserByLogin("admin@example.com")).thenReturn(
+                    Optional.of(createUser("admin@example.com", false))),
+                () -> when(userService.fetchUserByLogin("admin@example.com")).thenReturn(Optional.empty()),
+                () -> when(userService.fetchUserByLogin("admin@example.com")).thenThrow(
+                    new UnsupportedOperationException()));
+
+            for (Runnable accountStub : accountStubs) {
+                accountStub.run();
+
+                ApprovalTask approvalTask = saveSignedRuleApprovalTask(
+                    Instant.now()
+                        .plus(Duration.ofHours(1)));
+
+                ApprovalTask decidedApprovalTask = resumingApprovalTaskFacade.decideApprovalTask(
+                    getId(approvalTask), true, null);
+
+                assertThat(decidedApprovalTask.getStatus()).isEqualTo(ApprovalTask.Status.COMPLETED);
+            }
+
+            verify(jobFacade, times(3)).resumeClaimedJob(
+                anyLong(), anyLong(), eq(Map.of("approved", true, "approvedBy", "admin@example.com")));
+        }
+
+        @Test
+        void testSelfApprovalIsStillRefused() {
+            authenticate("jane@example.com");
+
+            ApprovalTask approvalTask = saveSignedApprovalTask(
+                Instant.now()
+                    .plus(Duration.ofHours(1)),
+                Map.of(
+                    MetadataConstants.APPROVAL_REVIEWER_REQUIRED, true, ToolSuspendConstants.RULE_IDS, List.of(7),
+                    ToolSuspendConstants.RULE_TRIGGERED_BY, "jane@example.com", MetadataConstants.RESPONDENTS,
+                    List.of(Map.of("place", "BYTECHEF", "id", "jane@example.com", "name", "Jane"))));
+
+            assertThatExceptionOfType(ApprovalTaskStatusException.class)
+                .isThrownBy(
+                    () -> resumingApprovalTaskFacade.decideApprovalTask(getId(approvalTask), true, null))
+                .withMessageContaining("You started this run");
+
+            verifyNoInteractions(jobFacade);
+        }
+
+        private void assertNotAllowed(ApprovalTask approvalTask) {
+            assertThatExceptionOfType(ApprovalTaskStatusException.class)
+                .isThrownBy(() -> resumingApprovalTaskFacade.decideApprovalTask(getId(approvalTask), true, null))
+                .withMessage(JobResumeFacade.NOT_ALLOWED_TEXT);
+
+            verifyNoInteractions(jobFacade);
+        }
+
+        private ApprovalTask saveListedApprovalTask(String id) {
+            return saveSignedApprovalTask(
+                Instant.now()
+                    .plus(Duration.ofHours(1)),
+                Map.of(MetadataConstants.RESPONDENTS, List.of(Map.of("place", "BYTECHEF", "id", id))));
+        }
+
         private ApprovalTask saveSignedRuleApprovalTask(Instant expiresAt) {
+            return saveSignedApprovalTask(
+                expiresAt,
+                Map.of(MetadataConstants.APPROVAL_REVIEWER_REQUIRED, true, ToolSuspendConstants.RULE_IDS, List.of(7)));
+        }
+
+        private ApprovalTask saveSignedApprovalTask(Instant expiresAt, Map<String, Object> continueParameters) {
             ApprovalTask approvalTask = saveRuleApprovalTask("jane@example.com", null);
 
             JobResumeId jobResumeId = JobResumeId.parse(Objects.requireNonNull(approvalTask.getJobResumeId()));
@@ -720,9 +913,7 @@ class ApprovalTaskFacadeIntTest {
 
             Map<String, Object> suspend = new HashMap<>();
 
-            suspend.put(
-                "continueParameters",
-                Map.of(MetadataConstants.APPROVAL_REVIEWER_REQUIRED, true, ToolSuspendConstants.RULE_IDS, List.of(7)));
+            suspend.put("continueParameters", continueParameters);
             suspend.put("expiresAt", expiresAt.toString());
 
             taskExecution.putMetadata(MetadataConstants.SUSPEND, suspend);
@@ -801,7 +992,8 @@ class ApprovalTaskFacadeIntTest {
         void testOnlyAdminsOfTheRuleWorkspaceDecideARuleApproval() {
             ApprovalTask approvalTask = saveRuleApprovalTask("jane@example.com", 42L);
 
-            when(securedJobResumeFacade.resumeJob(anyString(), anyMap(), anyString())).thenReturn(JobResumeOutcome.OK);
+            when(securedJobResumeFacade.resumeJob(anyString(), anyMap(), any(Responder.class)))
+                .thenReturn(JobResumeOutcome.OK);
 
             assertThatExceptionOfType(AccessDeniedException.class)
                 .isThrownBy(() -> securedApprovalTaskFacade.decideApprovalTask(getId(approvalTask), true, null));
@@ -810,7 +1002,8 @@ class ApprovalTaskFacadeIntTest {
 
             securedApprovalTaskFacade.decideApprovalTask(getId(approvalTask), true, null);
 
-            verify(securedJobResumeFacade, times(1)).resumeJob(anyString(), anyMap(), eq("user"));
+            verify(securedJobResumeFacade, times(1)).resumeJob(
+                anyString(), anyMap(), eq(Responder.byteChef("user", "user")));
         }
 
         @Test
@@ -818,7 +1011,8 @@ class ApprovalTaskFacadeIntTest {
             ApprovalTask approvalTask = saveRuleApprovalTask("jane@example.com", null);
 
             when(permissionService.hasWorkspaceRole(anyLong(), anyString())).thenReturn(true);
-            when(securedJobResumeFacade.resumeJob(anyString(), anyMap(), anyString())).thenReturn(JobResumeOutcome.OK);
+            when(securedJobResumeFacade.resumeJob(anyString(), anyMap(), any(Responder.class)))
+                .thenReturn(JobResumeOutcome.OK);
 
             assertThatExceptionOfType(AccessDeniedException.class)
                 .isThrownBy(() -> securedApprovalTaskFacade.decideApprovalTask(getId(approvalTask), true, null));
@@ -827,7 +1021,8 @@ class ApprovalTaskFacadeIntTest {
 
             securedApprovalTaskFacade.decideApprovalTask(getId(approvalTask), true, null);
 
-            verify(securedJobResumeFacade, times(1)).resumeJob(anyString(), anyMap(), eq("user"));
+            verify(securedJobResumeFacade, times(1)).resumeJob(
+                anyString(), anyMap(), eq(Responder.byteChef("user", "user")));
         }
 
         @Test
@@ -911,10 +1106,15 @@ class ApprovalTaskFacadeIntTest {
             JobService jobService, PrincipalJobService principalJobService,
             TaskExecutionService taskExecutionService) {
 
+            UserService userService = mock(UserService.class);
+
+            when(userService.fetchUserByLogin("user")).thenReturn(Optional.of(createUser("user", true)));
+
             return new ApprovalTaskFacadeImpl(
                 approvalTaskRuleApprovalResolver, approvalTaskService, approvalTokens,
                 new JobPrincipalAccessorRegistry(List.of()), jobResumeFacade, jobService, principalJobService,
-                mock(ProjectDeploymentService.class), PUBLIC_URL, taskExecutionService, mock(WorkflowService.class));
+                mock(ProjectDeploymentService.class), PUBLIC_URL, taskExecutionService,
+                userService, mock(WorkflowService.class));
         }
     }
 }
