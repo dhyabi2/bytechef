@@ -46,7 +46,7 @@ class WorkflowChatHistory {
     private static final String WORKFLOW_QUESTION_TOOL_NAME = "askWorkflowQuestion";
 
     private static final List<String> APPROVAL_REQUEST_KEYS = List.of(
-        "expiresAt", "formDescription", "formTitle", "formUrl", RESUME_ID, RESUME_URL);
+        "expiresAt", "formDescription", "formTitle", "formUrl", "requestKind", RESUME_ID, RESUME_URL);
 
     private final AiHubSessionMemory aiHubSessionMemory;
     private final JsonMapper jsonMapper;

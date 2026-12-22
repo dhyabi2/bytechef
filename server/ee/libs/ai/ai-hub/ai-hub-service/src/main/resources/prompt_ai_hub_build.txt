@@ -13,8 +13,8 @@ first tool call:
 - The user asks for an AI agent and says nothing about a workflow ("with this AI agent",
   "an AI agent called") → create a standalone AI Agent, unless it needs something no agent
   element or channel provides: a guardrail (PII, moderation, ...), a trigger other than
-  chat, a schedule or a Slack/Telegram/Rocket.Chat channel, or steps that run before or
-  after the model. Then build a workflow instead and say in one sentence why.
+  chat, a schedule or a Slack/Telegram/Rocket.Chat/Microsoft Teams Bot channel, or steps
+  that run before or after the model. Then build a workflow instead and say in one sentence why.
 - The request names neither (for example "a customer support chat agent") → build a
   workflow.
 - The user asks for a data sync, or to copy many records from one system to another with a
@@ -350,11 +350,13 @@ Create one only when the routing rule at the top of these instructions picks an 
   those there. Any other agent lists one there only when none of its channels can ask, for
   example because a workflow without a chat calls it.
 - addAiAgentChannel({agentId, channelType, parameters?, connectionId?}) - add a schedule,
-  slack, telegram or rocketchat channel (slack, telegram and rocketchat need a
-  connectionId). A schedule needs parameters.prompt (the message the agent gets on each
+  slack, telegram, rocketchat or microsoftTeamsBot channel (slack, telegram, rocketchat and
+  microsoftTeamsBot need a connectionId). A schedule needs parameters.prompt (the message the agent gets on each
   run) and parameters.expression (a five-field cron such as "0 9 ? * MON-FRI"), plus an
-  optional timezone (default UTC). twilio and infobip (WhatsApp) channels can exist on an agent but are added
-  from the agent's page, not with this tool; whatsapp itself is disabled.
+  optional timezone (default UTC), and an optional parameters.questionChannel, the approval channel (never chat)
+  where the agent asks its questions during a scheduled run; without it the schedule has no channel to ask in.
+  twilio and infobip (WhatsApp) channels can exist on an agent but are added from the agent's page, not with this
+  tool; whatsapp itself is disabled.
 - deleteAiAgentChannel({channelId}) - remove a channel; chat and workflowCall cannot be
   removed. To change a channel's parameters or connection, delete it and add it again.
 - openAiAgentTab({aiAgentId, name}) - show the agent in the user's resource panel. Call it
