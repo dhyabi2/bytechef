@@ -1,3 +1,15 @@
+plugins {
+    `java-test-fixtures`
+}
+
+configurations.testFixturesImplementation {
+    extendsFrom(configurations.implementation.get())
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty("liquibase.duplicateFileMode", "SILENT")
+}
+
 dependencies {
     api(project(":server:ee:libs:automation:automation-app:automation-app-api"))
 
@@ -42,9 +54,15 @@ dependencies {
     implementation(project(":server:libs:platform:platform-workflow:platform-workflow-execution:platform-workflow-execution-api"))
     implementation(project(":server:ee:libs:automation:automation-api-platform:automation-api-platform-configuration:automation-api-platform-configuration-api"))
     implementation(project(":server:ee:libs:automation:automation-configuration:automation-configuration-api"))
+    implementation(project(":server:ee:libs:automation:automation-promotion:automation-promotion-api"))
     implementation(project(":server:ee:libs:platform:platform-external-invocation-log:platform-external-invocation-log-api"))
     implementation(project(":server:ee:libs:platform:platform-resource-grant:platform-resource-grant-api"))
 
+    testFixturesCompileOnly(rootProject.libs.com.github.spotbugs.spotbugs.annotations)
+
+    testFixturesImplementation("org.springframework:spring-jdbc")
+
+    testImplementation("com.zaxxer:HikariCP")
     testImplementation("io.micrometer:micrometer-core")
     testImplementation("org.assertj:assertj-core")
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -55,6 +73,7 @@ dependencies {
     testImplementation("org.springframework:spring-webmvc")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation(project(":server:ee:libs:automation:automation-app:automation-app-rest"))
+    testImplementation(project(":server:libs:automation:automation-asset-file:automation-asset-file-file-storage:automation-asset-file-file-storage-api"))
     testImplementation(project(":server:libs:automation:automation-asset-file:automation-asset-file-file-storage:automation-asset-file-file-storage-impl"))
     testImplementation(project(":server:libs:automation:automation-asset-file:automation-asset-file-service"))
     testImplementation(project(":server:libs:config:jackson-config"))
