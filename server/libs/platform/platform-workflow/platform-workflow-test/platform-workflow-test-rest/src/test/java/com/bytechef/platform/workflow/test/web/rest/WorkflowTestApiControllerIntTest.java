@@ -1022,6 +1022,22 @@ class WorkflowTestApiControllerIntTest {
     }
 
     @Test
+    void testRefusedStopLeavesTheRunRunning() throws Exception {
+        long jobId = 1099L;
+
+        TestStream testStream = startRun(jobId);
+
+        doThrow(new AccessDeniedException("Access denied")).when(testWorkflowExecutor)
+            .attach(jobId);
+
+        assertThatThrownBy(() -> performStop(jobId)).isNotNull();
+
+        assertThat(testStream.future()).isNotCancelled();
+
+        testStream.complete();
+    }
+
+    @Test
     void testStopWhilePausedReachesTheExecutor() throws Exception {
         long jobId = 1008L;
 
